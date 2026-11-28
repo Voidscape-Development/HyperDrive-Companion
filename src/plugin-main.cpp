@@ -27,6 +27,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "hotkeys.hpp"
 #include "layout-source.hpp"
 #include "plugin-support.h"
+#include "ui/bracket-editor.hpp"
 #include "ui/dock.hpp"
 #include "ui/settings-dialog.hpp"
 
@@ -100,6 +101,7 @@ void onFrontendEvent(enum obs_frontend_event event, void *)
 		break;
 	case OBS_FRONTEND_EVENT_EXIT:
 		// Before Qt goes away
+		bracket_editor::close();
 		bracket_source_shutdown();
 		hotkeys_unregister();
 		Companion::destroy();
@@ -123,6 +125,8 @@ bool obs_module_load(void)
 	obs_frontend_add_event_callback(onFrontendEvent, nullptr);
 	obs_frontend_add_tools_menu_item(
 		obs_module_text("HyperDrive.Settings.Title"), [](void *) { SettingsDialog::showDialog(); }, nullptr);
+	obs_frontend_add_tools_menu_item(
+		obs_module_text("HyperDrive.BracketEditor.Tools"), [](void *) { bracket_editor::show(); }, nullptr);
 
 	QMainWindow *main = static_cast<QMainWindow *>(obs_frontend_get_main_window());
 	obs_frontend_add_dock_by_id(kDockId, obs_module_text("HyperDrive.Name"), new HyperDriveDock(main));

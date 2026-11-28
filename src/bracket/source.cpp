@@ -42,6 +42,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "companion.hpp"
 #include "core/state.hpp"
 #include "plugin-support.h"
+#include "ui/bracket-editor.hpp"
 
 namespace {
 
@@ -1322,6 +1323,13 @@ bool useCanvasSize(obs_properties_t *, obs_property_t *, void *data)
 	return true;
 }
 
+bool openEditor(obs_properties_t *, obs_property_t *, void *data)
+{
+	bracket_editor::show(static_cast<Source *>(data)->self(), true);
+	return false;
+}
+
+// The groups are the editor's: OBS's properties show only what picks the bracket
 obs_properties_t *getProperties(void *data)
 {
 	obs_properties_t *props = obs_properties_create();
@@ -1346,8 +1354,12 @@ obs_properties_t *getProperties(void *data)
 	obs_properties_add_bool(props, "ignore_focus", text("IgnoreFocus"));
 	obs_properties_add_int(props, "width", obs_module_text("HyperDrive.Layout.Width"), 1, 8192, 1);
 	obs_properties_add_int(props, "height", obs_module_text("HyperDrive.Layout.Height"), 1, 8192, 1);
-	if (data)
+	if (data) {
 		obs_properties_add_button2(props, "canvas_size", text("CanvasSize"), useCanvasSize, data);
+		obs_property_set_long_description(obs_properties_add_button2(props, "open_editor", text("OpenEditor"),
+									     openEditor, data),
+						  text("OpenEditor.Help"));
+	}
 
 	obs_properties_t *camera = obs_properties_create();
 	obs_property_set_long_description(addInt(camera, "max_zoom", "MaxZoom", 0, 500, 10, "%"), text("MaxZoom.Help"));
@@ -1355,7 +1367,8 @@ obs_properties_t *getProperties(void *data)
 	addInt(camera, "focus_padding", "Padding", 0, 400, 4, " px");
 	addList(camera, "idle", "Idle", {"whole", "hold"});
 	addList(camera, "easing", "Easing", {"smooth", "sine", "out", "linear"});
-	obs_properties_add_group(props, "camera", text("Camera"), OBS_GROUP_NORMAL, camera);
+	obs_property_set_visible(obs_properties_add_group(props, "camera", text("Camera"), OBS_GROUP_NORMAL, camera),
+				 false);
 
 	obs_properties_t *theme = obs_properties_create();
 	obs_property_set_long_description(addInt(theme, "focus_dim", "FocusDim", -1, 100, 1, "%"), text("Theme.Help"));
@@ -1366,7 +1379,8 @@ obs_properties_t *getProperties(void *data)
 		addList(theme, key, "Choice." + std::string(key), {"theme", "on", "off"}, "Choice");
 	obs_properties_add_bool(theme, "custom_focus_color", text("CustomFocusColor"));
 	obs_properties_add_color(theme, "focus_color", text("FocusColor"));
-	obs_properties_add_group(props, "theme", text("Theme"), OBS_GROUP_NORMAL, theme);
+	obs_property_set_visible(obs_properties_add_group(props, "theme", text("Theme"), OBS_GROUP_NORMAL, theme),
+				 false);
 
 	obs_properties_t *look = obs_properties_create();
 	addList(look, "background", "Background", {"none", "theme", "custom"});
@@ -1383,7 +1397,7 @@ obs_properties_t *getProperties(void *data)
 	for (int size : {2048, 4096, 8192})
 		obs_property_list_add_int(quality, (std::to_string(size) + " px").c_str(), size);
 	obs_property_set_long_description(quality, text("Quality.Help"));
-	obs_properties_add_group(props, "look", text("Look"), OBS_GROUP_NORMAL, look);
+	obs_property_set_visible(obs_properties_add_group(props, "look", text("Look"), OBS_GROUP_NORMAL, look), false);
 
 	obs_properties_t *title = obs_properties_create();
 	addList(title, "title_style", "TitleStyle", {"bar", "floating"});
@@ -1399,7 +1413,8 @@ obs_properties_t *getProperties(void *data)
 	for (const char *field : {"logo", "tournament", "event", "phase", "group"})
 		obs_properties_add_bool(title, ("title_" + std::string(field)).c_str(),
 					text("Title." + std::string(field)));
-	obs_properties_add_group(props, "title", text("Title"), OBS_GROUP_CHECKABLE, title);
+	obs_property_set_visible(obs_properties_add_group(props, "title", text("Title"), OBS_GROUP_CHECKABLE, title),
+				 false);
 
 	obs_property_t *info = obs_properties_add_text(props, "info", text("Info"), OBS_TEXT_INFO);
 	obs_property_text_set_info_word_wrap(info, true);

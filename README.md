@@ -90,6 +90,13 @@ Deck), the rest dimmed, with the outlines, the caption saying what's in focus an
 follows HyperDrive's layout theme (colors, font, corners, what's displayed, focus glow, zoom time
 and maximum zoom, animation speed), unless the source overrides it.
 
+OBS's properties show what picks the bracket (instance, channel, size). The rest is in the
+**Bracket Focus editor**: **Open the editor** in the properties, or **Tools › HyperDrive Bracket
+Focus editor** for any of them. A page per group (Source, Camera, Theme, Look, Title) with a search
+across them, a live preview, each page's **Reset**, and presets: **Copy from** another Bracket Focus
+source, **Import…**/**Export…** a file (the instance and channel stay the source's). Changes show
+right away; **Revert** puts back what the source had when the editor opened.
+
 | Option | |
 | - | - |
 | HyperDrive | The instance whose bracket it shows (the default one by default) |
@@ -203,7 +210,7 @@ Stream Deck plugin do:
 | `src/layout-source.*` | The HyperDrive Layout source, wrapping a private Browser source |
 | `src/bracket/` | The HyperDrive Bracket Focus source (`source.*`) and its pieces' painting (`paint.*`); what it shows (placement, theme, focus, camera) is in `src/core/bracket-focus.*` |
 | `src/hotkeys.*` | The hotkeys |
-| `src/ui/` | The dock and the settings dialog (Qt), and what they share (`style.hpp`) |
+| `src/ui/` | The dock, the settings dialog and the Bracket Focus editor (Qt), and what they share (`style.hpp`) |
 | `src/plugin-main.cpp` | Registers everything, and saves to/loads from the scene collection |
 | `tests/` | The unit tests of `src/core/` |
 | `data/locale/en-US.ini` | The plugin's text |
