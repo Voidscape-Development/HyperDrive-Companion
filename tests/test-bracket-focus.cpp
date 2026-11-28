@@ -157,6 +157,13 @@ TEST(focus_sets_rounds_and_box)
 	CHECK(h.pins.empty());
 	CHECK(h.box == (Box{40, 40, 380, 138}));
 
+	// Just past a name's room below it: its own still, not a pin doubling it
+	placed.sets["b"].y = 130;
+	Focus k = computeFocus(&only, &bracket, placed, theme, world);
+	CHECK(k.pins.empty());
+	CHECK(k.box == (Box{40, 40, 380, 172}));
+	placed.sets["b"].y = 202;
+
 	theme.roundNames = false;
 	CHECK(computeFocus(&only, &bracket, placed, theme, world).box == placed.sets["b"]);
 }

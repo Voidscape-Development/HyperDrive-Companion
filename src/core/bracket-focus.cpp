@@ -283,15 +283,21 @@ Focus computeFocus(const json *focus, const json *bracket, const Placement &plac
 		f.box = unite(f.box, b);
 
 	// The round names of the sets in focus above them go just above them:
-	// their own if near enough, else a copy pinned there
+	// their own if within two round names of them (a pin would sit just under
+	// it, doubled), else a copy pinned there
 	double top = f.box.y - kHeaderRoom;
 	bool above = false;
 	for (const std::string &key : withSets) {
 		const Box &h = placed.headers.at(key);
-		if (!theme.roundNames || h.y >= f.box.y)
-			continue;
-		above = true;
-		if (h.y < top)
+		if (theme.roundNames && h.y < f.box.y) {
+			above = true;
+			if (h.y >= f.box.y - 2 * kHeaderRoom)
+				top = std::min(top, h.y);
+		}
+	}
+	for (const std::string &key : withSets) {
+		const Box &h = placed.headers.at(key);
+		if (theme.roundNames && h.y < f.box.y - 2 * kHeaderRoom)
 			f.pins[std::to_string(std::lround(top)) + ":" + key] = {h.x, top, h.w, h.h};
 	}
 	if (above)
