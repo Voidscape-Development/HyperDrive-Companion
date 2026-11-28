@@ -211,6 +211,7 @@ Editor::Editor(QWidget *parent) : QDialog(parent)
 	search_->setClearButtonEnabled(true);
 	connect(search_, &QLineEdit::textChanged, this, [this]() { filter(); });
 	sideLayout->addWidget(search_);
+	search_->setFocus();
 	nav_ = new QListWidget(side);
 	nav_->setObjectName(QStringLiteral("hdNav"));
 	nav_->setIconSize(QSize(17, 17));
@@ -389,6 +390,9 @@ void Editor::rebuild()
 	nav_->setCurrentRow(std::min(page, nav_->count() - 1));
 	filter();
 	changed();
+	// Enter in the search isn't a click
+	for (QPushButton *b : findChildren<QPushButton *>())
+		b->setAutoDefault(false);
 }
 
 QVBoxLayout *Editor::addPage(const char *name, const QString &title, obs_property_t *group, obs_data_t *settings)
@@ -436,6 +440,8 @@ QVBoxLayout *Editor::addPage(const char *name, const QString &title, obs_propert
 	}
 	layout->addLayout(top);
 	QVBoxLayout *rows = new QVBoxLayout(card);
+	// Its rows can come after other pages' (OBS's properties put the info last)
+	rows->setProperty("page", index);
 	rows->setContentsMargins(14, 2, 14, 2);
 	rows->setSpacing(0);
 	layout->addWidget(card);
@@ -453,6 +459,7 @@ QVBoxLayout *Editor::addPage(const char *name, const QString &title, obs_propert
 void Editor::addRow(QVBoxLayout *rows, obs_property_t *p, obs_data_t *settings)
 {
 	std::string key = obs_property_name(p);
+	int page = rows->property("page").toInt();
 	obs_property_type type = obs_property_get_type(p);
 	bool info = type == OBS_PROPERTY_TEXT && obs_property_text_type(p) == OBS_TEXT_INFO;
 	QWidget *control = info || key == "open_editor" ? nullptr : this->control(p, settings);
@@ -479,10 +486,10 @@ void Editor::addRow(QVBoxLayout *rows, obs_property_t *p, obs_data_t *settings)
 		layout->addLayout(text, 1);
 		layout->addWidget(control);
 		if (!kept(key))
-			keys_.back().push_back(key);
+			keys_[static_cast<size_t>(page)].push_back(key);
 	}
 	rows->addWidget(row);
-	rows_.push_back({pages_->count() - 1, row, name + QLatin1Char(' ') + help});
+	rows_.push_back({page, row, name + QLatin1Char(' ') + help});
 }
 
 QWidget *Editor::control(obs_property_t *p, obs_data_t *settings)
@@ -504,6 +511,9 @@ QWidget *Editor::control(obs_property_t *p, obs_data_t *settings)
 		spin->setSingleStep(obs_property_int_step(p));
 		spin->setSuffix(q(obs_property_int_suffix(p)));
 		spin->setValue(static_cast<int>(obs_data_get_int(settings, key.c_str())));
+		// -1: the layout theme's
+		if (spin->minimum() < 0)
+			spin->setSpecialValueText(T("HyperDrive.BracketEditor.ThemeValue"));
 		connect(spin, &QSpinBox::valueChanged, this,
 			[this, key](int v) { edit([&](obs_data_t *d) { obs_data_set_int(d, key.c_str(), v); }); });
 		if (obs_property_int_type(p) != OBS_NUMBER_SLIDER)
@@ -615,8 +625,7 @@ QWidget *Editor::list(obs_property_t *p, obs_data_t *settings)
 	}
 	QComboBox *combo = new QComboBox();
 	combo->setEditable(editable);
-	combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-	combo->setMinimumContentsLength(14);
+	combo->setSizeAdjustPolicy(QComboBox::AdjustToContents);
 	for (size_t i = 0; i < count; i++)
 		combo->addItem(q(obs_property_list_item_name(p, i)), value(i));
 	int index = combo->findData(current);
