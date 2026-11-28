@@ -19,9 +19,10 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 /*
  * What the dock and the settings dialog share: swatches, the line icons,
- * and a status dot. Colors come from OBS's theme (palette) where they can.
+ * the status dot and an on/off switch. Colors come from OBS's theme (palette) where they can.
  */
 
+#include <QAbstractButton>
 #include <QByteArray>
 #include <QColor>
 #include <QIcon>
@@ -62,22 +63,52 @@ inline QIcon icon(const char *paths, const QColor &color)
 	return QIcon(pixmap);
 }
 
+/** Green, orange or red */
+inline QString statusColor(hd::ConnectionStatus status)
+{
+	return QString::fromLatin1(status == hd::ConnectionStatus::Connected    ? "#3dd68c"
+				   : status == hd::ConnectionStatus::Connecting ? "#ff8a3d"
+										: "#f2555a");
+}
+
+/** "Connected to %1", "Connecting to %1"... */
+inline QString statusText(hd::ConnectionStatus status)
+{
+	return T(status == hd::ConnectionStatus::Connected    ? "HyperDrive.Status.Connected"
+		 : status == hd::ConnectionStatus::Connecting ? "HyperDrive.Status.Connecting"
+							      : "HyperDrive.Status.Disconnected");
+}
+
 /** "● Connected to localhost:5500", rich text */
 inline QString status(hd::ConnectionStatus status, const QString &address)
 {
-	QString where = address.toHtmlEscaped();
-	switch (status) {
-	case hd::ConnectionStatus::Connected:
-		return QStringLiteral("<span style=\"color:#3dd68c\">●</span> ") +
-		       T("HyperDrive.Status.Connected").arg(where);
-	case hd::ConnectionStatus::Connecting:
-		return QStringLiteral("<span style=\"color:#ff8a3d\">●</span> ") +
-		       T("HyperDrive.Status.Connecting").arg(where);
-	case hd::ConnectionStatus::Disconnected:
-		break;
-	}
-	return QStringLiteral("<span style=\"color:#f2555a\">●</span> ") +
-	       T("HyperDrive.Status.Disconnected").arg(where);
+	return QStringLiteral("<span style=\"color:%1\">●</span> ").arg(statusColor(status)) +
+	       statusText(status).arg(address.toHtmlEscaped());
 }
+
+/** An on/off switch, in the theme's highlight color */
+class Switch : public QAbstractButton {
+public:
+	explicit Switch(QWidget *parent = nullptr) : QAbstractButton(parent)
+	{
+		setCheckable(true);
+		setCursor(Qt::PointingHandCursor);
+		setFixedSize(sizeHint());
+	}
+	QSize sizeHint() const override { return {34, 20}; }
+
+protected:
+	void paintEvent(QPaintEvent *) override
+	{
+		QPainter painter(this);
+		painter.setRenderHint(QPainter::Antialiasing);
+		painter.setPen(Qt::NoPen);
+		painter.setOpacity(isEnabled() ? 1 : 0.5);
+		painter.setBrush(isChecked() ? palette().color(QPalette::Highlight) : QColor(128, 128, 128, 150));
+		painter.drawRoundedRect(rect(), 10, 10);
+		painter.setBrush(Qt::white);
+		painter.drawEllipse(QRectF(isChecked() ? 17 : 3, 3, 14, 14));
+	}
+};
 
 } // namespace style

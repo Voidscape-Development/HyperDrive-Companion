@@ -34,10 +34,10 @@ install it (the Windows and macOS installers, or the `.deb` on Ubuntu). Then res
 ### Connecting
 
 The plugin connects to HyperDrive at `localhost:5500`. If HyperDrive runs on another computer, or
-you changed its port, set its address in **Tools › HyperDrive Companion › Instances**. Add a row
+you changed its port, set its address in **Tools › HyperDrive Companion › Instances**. **Add instance**
 for every other HyperDrive to connect to at the same time (another station, a side stream), with a
-name and a color tag. The first one is the default: the sources, hotkeys and rules use it unless
-they pick another. Each instance keeps reconnecting when its HyperDrive restarts, without holding
+name and a color tag. One is the default (**Make default**): the sources, hotkeys and rules use it
+unless they pick another. The side menu shows whether each one is connected. Each instance keeps reconnecting when its HyperDrive restarts, without holding
 up the others.
 
 ### The dock
@@ -79,7 +79,7 @@ HyperDrive's web server, so the source follows when you change HyperDrive's addr
 
 HyperDrive lists its layouts at `GET /layouts` (added in
 [HyperDrive#27](https://github.com/Voidscape-Development/HyperDrive/pull/27)). With an older
-HyperDrive, set its folder in **Tools › HyperDrive Companion › Connection** and the plugin lists
+HyperDrive, set its folder in **Tools › HyperDrive Companion › Hotkeys & general** and the plugin lists
 the layouts from there.
 
 ### HyperDrive Bracket Focus source
@@ -166,9 +166,10 @@ In **Tools › HyperDrive Companion › Automation**, each rule is:
 
 Every rule that matches runs. HyperDrive actions go to the instance the event came from (for OBS's
 events: the rule's instance, or the default one). Rules can be put in **groups** (e.g. "Top 8"):
-uncheck a group to turn all its rules off. **Export** saves the rules shown (all, or a group's) to
+pick a group above the rules to show only its rules, rename it, or switch all of them off. Each
+rule has its own switch too, and says why it won't run (off, its group off, the automation paused). **Export** saves the rules shown (all, or a group's) to
 a file, and **Import** adds a file's rules, e.g. at the next event. **Test run** runs a rule's
-actions right away. **Activity** shows what ran, and why.
+actions right away. The **Activity** page shows what ran, and why.
 
 The rules of older versions (one scene switch each) and their **Scenes › Layouts** rows become
 rules the first time a scene collection is loaded.
@@ -176,7 +177,7 @@ rules the first time a scene collection is loaded.
 ### Hotkeys
 
 Set them in OBS's **Settings › Hotkeys**, under the names starting with "HyperDrive". They control
-the instance and scoreboard picked in **Tools › HyperDrive Companion › Hotkeys** (by default, the
+the instance and scoreboard picked in **Tools › HyperDrive Companion › Hotkeys & general** (by default, the
 instance in the dock). The **Automation hotkey** ones trigger rules.
 
 The rules, their groups, the hotkeys' instance and scoreboard and the keys are saved with the scene

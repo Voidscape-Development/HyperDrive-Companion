@@ -103,6 +103,7 @@ public:
 	void testRule(const hd::Rule &rule);
 	/** What the automation did lately */
 	const QStringList &automationLog() const { return log_; }
+	void clearAutomationLog() { log_.clear(); }
 
 	/** Saves to/loads from the scene collection */
 	void saveCollection(nlohmann::json &out) const;
