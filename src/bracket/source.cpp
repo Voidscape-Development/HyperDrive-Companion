@@ -35,6 +35,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <thread>
 #include <vector>
 
+#include <graphics/image-file.h>
 #include <obs-module.h>
 #include <util/platform.h>
 
@@ -42,6 +43,8 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "companion.hpp"
 #include "core/state.hpp"
 #include "plugin-support.h"
+#include <QFontDatabase>
+#include "ui/bracket-editor.hpp"
 
 namespace {
 
@@ -55,6 +58,17 @@ constexpr double kStaggerTime = 1.5, kSetIn = 0.4, kContentFade = 0.5;
 // The settings that show, hide or keep the theme's choice
 constexpr const char *kThemeChoices[] = {"show_caption", "glow",      "dim_losers", "round_names", "pending",
 					 "avatar",       "character", "flags",      "seed"};
+// The same, on or off: the text's, and the sets' and standings' extras
+constexpr const char *kToggles[] = {"uppercase", "text_outline", "identifier", "game_diff", "points", "buchholz"};
+// HyperDrive's focus modes, each with its own outline
+constexpr const char *kGlowModes[] = {"sets", "rounds", "side", "player", "follow", "tour"};
+// The colors the source can set instead of the theme's (0: the theme's)
+const std::pair<const char *, uint32_t Theme::*> kColors[] = {
+	{"text", &Theme::text},         {"background", &Theme::background},
+	{"accent", &Theme::accent},     {"score_text", &Theme::scoreText},
+	{"winner", &Theme::winner},     {"on_winner", &Theme::onWinner},
+	{"lines", &Theme::lines},       {"chip", &Theme::chip},
+	{"chip_text", &Theme::chipText}};
 
 /** An OBS color (0xAABBGGRR) as 0xAARRGGBB */
 uint32_t argb(uint32_t c)
@@ -78,6 +92,72 @@ void overrideTheme(Theme &t, const json &s)
 	choice("character", {&t.character});
 	choice("flags", {&t.countryFlag, &t.stateFlag});
 	choice("seed", {&t.seed});
+	for (auto [key, value] : {std::pair<const char *, bool *>{"uppercase", &t.upper},
+				  {"text_outline", &t.textOutline},
+				  {"identifier", &t.identifier},
+				  {"game_diff", &t.gameDiff},
+				  {"points", &t.points},
+				  {"buchholz", &t.buchholz}})
+		choice(key, {value});
+	auto color = [&s](const std::string &key) {
+		uint32_t c = s.value("color_" + key, 0u);
+		return c >> 24 ? argb(c) | 0xff000000 : 0;
+	};
+	for (auto [key, field] : kColors)
+		if (uint32_t c = color(key))
+			t.*field = c;
+	if (uint32_t c = color("score"))
+		t.score = Fill(c);
+	// Text that reads on a winner of its own color
+	if (color("winner") && !color("on_winner"))
+		t.onWinner = textOn(t.winner);
+	if (std::string font = s.value("font", ""); !font.empty())
+		t.font = font;
+	t.textScale = std::max(10, s.value("text_size", 100)) / 100.0;
+	t.lineWidth = std::max(1, s.value("line_width", 5));
+	t.shadow = std::max(0, s.value("shadow", 100)) / 100.0;
+	if (int radius = s.value("corner_radius", -1); radius >= 0)
+		t.radius = radius;
+	if (int top = s.value("highlight_top", -1); top >= 0)
+		t.highlightTop = top;
+	Style &st = t.style;
+	st.loserFade = s.value("loser_fade", 40) / 100.0;
+	st.loserMark = s.value("loser_mark", "none");
+	st.winnerMark = s.value("winner_mark", "none");
+	st.scoreLeft = s.value("score_side", "right") == "left";
+	st.scoreWidth = s.value("score_width", 52);
+	st.scoreScale = s.value("score_size", 100) / 100.0;
+	st.live = s.value("live_marker", "none");
+	st.sponsorTag = s.value("sponsor_tag", "accent");
+	st.separator = s.value("sponsor_separator", " ");
+	st.ellipsis = s.value("long_names", "squeeze") == "ellipsis";
+	st.seedStyle = s.value("seed_style", "plain");
+	st.seedRight = s.value("seed_side", "left") == "right";
+	st.iconShape = s.value("icon_shape", "theme");
+	st.iconScale = s.value("icon_size", 100) / 100.0;
+	st.nameFont = s.value("name_font", "");
+	st.scoreFont = s.value("score_font", "");
+	st.roundFont = s.value("round_font", "");
+	st.nameBold = s.value("name_weight", "bold") == "bold";
+	st.letterSpacing = s.value("letter_spacing", 1);
+	st.lineShape = s.value("line_shape", "square");
+	st.decided = color("line_decided");
+	st.pending = color("line_pending");
+	st.dashPending = s.value("pending_dashed", false);
+	st.winnersTint = color("winners");
+	st.losersTint = color("losers");
+	st.roundBackground = color("round_background");
+	st.roundText = color("round_text");
+	st.roundScale = s.value("round_text_size", 100) / 100.0;
+	st.roundRadius = s.value("round_corners", -1);
+	st.labelBackground = color("arrow_background");
+	st.labelText = color("arrow_text");
+	st.labelShape = s.value("arrow_shape", "theme");
+	st.columns = s.value("standings_columns", st.columns);
+	st.zebra = s.value("standings_zebra", false);
+	st.topColor = color("standings_top");
+	t.roundAccent = s.value("round_accent", "under");
+	t.roundAccentSize = std::max(1, s.value("round_accent_size", 4));
 	if (int dim = s.value("focus_dim", -1); dim >= 0)
 		t.focusDim = dim / 100.0;
 	if (int ms = s.value("focus_time", -1); ms >= 0)
@@ -88,6 +168,18 @@ void overrideTheme(Theme &t, const json &s)
 		t.focus = argb(s.value("focus_color", 0u)) | 0xff000000;
 		t.glowColors.clear();
 	}
+	// Every mode's outline, then each one's
+	for (const char *mode : kGlowModes) {
+		std::string m = mode, glow = s.value("glow_" + m, "theme");
+		if (glow == "theme")
+			glow = s.value("glow", "theme");
+		if (glow == "on")
+			t.noGlow.erase(m);
+		else if (glow == "off")
+			t.noGlow.insert(m);
+		if (uint32_t c = color("glow_" + m))
+			t.glowColors[m] = c;
+	}
 }
 
 // Draws a premultiplied picture, faded by color (its opacity in each channel)
@@ -95,8 +187,11 @@ constexpr const char *kEffect = R"(
 uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform float4 color;
-// 0: a picture; 1: a focus ring and its glow; 2: a card's shadow
+// 0: a picture; 1: a focus ring and its glow; 2: a card's shadow; 3: the page's dark edges;
+// 4: a picture out of focus, grayed
 uniform float mode;
+// A picture out of focus: how gray (0 to 1)
+uniform float gray;
 // The rounded box: its center and half size, from the quad's corner, in world pixels
 uniform float4 shape;
 uniform float2 size;
@@ -132,6 +227,16 @@ float4 PSDraw(VertInOut vert_in) : TARGET
 {
 	if (mode < 0.5)
 		return image.Sample(textureSampler, vert_in.uv) * color;
+	if (mode > 3.5) {
+		float4 c = image.Sample(textureSampler, vert_in.uv);
+		float g = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
+		c.rgb = lerp(c.rgb, float3(g, g, g), gray);
+		return c * color;
+	}
+	if (mode > 2.5) {
+		float2 q = (vert_in.uv * 2.0 - 1.0) * float2(1.0, 0.85);
+		return color * smoothstep(0.55, 1.35, length(q));
+	}
 	float2 p = vert_in.uv * size - shape.xy;
 	if (mode > 1.5)
 		return color * (1.0 - shadowLayer(p, 2.0, 2.0, 0.12) * shadowLayer(p, 3.0, 1.0, 0.14) *
@@ -145,6 +250,43 @@ float4 PSDraw(VertInOut vert_in) : TARGET
 }
 technique Draw { pass { vertex_shader = VSDefault(vert_in); pixel_shader = PSDraw(vert_in); } }
 )";
+
+// What's out of focus, blurred: Spectrum's dual Kawase blur, as
+// https://blog.en.uwa4d.com/2022/09/06/screen-post-processing-effects-chapter-5-dual-blur-and-its-implementation/
+// defines it. Drawn at half size, halved twice, doubled back once: most of the work on small pictures
+constexpr const char *kKawase = R"(
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 texel_step;
+sampler_state textureSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; MinLOD = 0; MaxLOD = 0; };
+struct VertData { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+float4 down(float2 uv)
+{
+	float2 h = 0.5 * texel_step;
+	return (4.0 * image.Sample(textureSampler, uv) + image.Sample(textureSampler, uv + h) +
+		image.Sample(textureSampler, uv + float2(-h.x, h.y)) + image.Sample(textureSampler, uv + float2(h.x, -h.y)) +
+		image.Sample(textureSampler, uv - h)) / 8.0;
+}
+float4 up(float2 uv)
+{
+	float2 s = texel_step, h = 0.5 * texel_step;
+	return (image.Sample(textureSampler, uv + float2(0.0, s.y)) + image.Sample(textureSampler, uv - float2(0.0, s.y)) +
+		image.Sample(textureSampler, uv + float2(s.x, 0.0)) + image.Sample(textureSampler, uv - float2(s.x, 0.0)) +
+		2.0 * (image.Sample(textureSampler, uv + h) + image.Sample(textureSampler, uv + float2(-h.x, h.y)) +
+		       image.Sample(textureSampler, uv + float2(h.x, -h.y)) + image.Sample(textureSampler, uv - h))) / 12.0;
+}
+float4 PSDown(VertData v) : TARGET { return down(v.uv); }
+float4 PSUp(VertData v) : TARGET { return up(v.uv); }
+technique Down { pass { vertex_shader = VSDefault(v); pixel_shader = PSDown(v); } }
+technique Up { pass { vertex_shader = VSDefault(v); pixel_shader = PSUp(v); } }
+)";
+// From the half-size layer: a quarter, an eighth, a quarter again
+constexpr int kKawaseLevels = 2;
 
 /** What's uploaded to the GPU in a frame, at most (one picture at least) */
 constexpr size_t kUploadBytes = 8 << 20;
@@ -179,19 +321,100 @@ struct Model {
 	TitleStyle titleStyle;
 	double titleScale = 1, padding = kPadding, minZoom = 0, captionMargin = kLabelMargin, maxTexture = 4096;
 	std::string easing;
-	/** Under everything, 0xAARRGGBB (0: none) */
+	/** Under everything, 0xAARRGGBB (0: none), or a picture (fill, fit, stretch or tile) */
 	uint32_t background = 0;
+	std::shared_ptr<gs_image_file_ex_t> image;
+	std::string imageFit;
 	double titleHeight() const { return showTitle ? kTitleHeight * titleScale : 0; }
 	/** What the title bar takes from the bracket: nothing when it floats over it */
 	double titleRoom() const { return titleStyle.fit ? 0 : titleHeight(); }
+	/** A floating title on the caption's edge: the caption goes past it */
+	double captionInset() const
+	{
+		return showTitle && titleStyle.fit && caption.row == (titleBottom ? 2 : 0) ? titleHeight() : 0;
+	}
 	/** The focus caption: where it goes, and its width (for the camera's room) */
 	CaptionPlace caption;
-	double captionWidth = 0;
+	CaptionStyle captionStyle;
+	double captionWidth = 0, captionHeight = 50;
 	/** A floating title's picture, in its own pixels (before titleScale) */
 	Box titleBox;
+	/** Nothing in focus: the camera shows the whole, holds, tours the rounds (every tourInterval s) or drifts */
+	std::string idle = "whole";
+	double tourInterval = 6;
+	std::vector<Box> tourBoxes;
+	/** Out of focus: faded, gray or blurred; the page's dark edges in focus (0 to 1); the outline's pulse (s) */
+	std::string outOfFocus = "fade";
+	double vignette = 0, pulse = 0;
+	/** The intro: where sets come from, in what order; the caption's and title's motions */
+	std::string introStyle = "left", introOrder = "rounds", captionMotion = "fade", titleMotion = "none";
+	bool scoreFlash = false;
+	/** Each set's score, to flash the ones that change */
+	std::map<std::string, size_t> scores;
+	/** Each line's color (0: the theme's), and whether it's dashed */
+	std::vector<std::pair<uint32_t, bool>> lineLooks;
 	/** What each piece shows, by key */
 	std::map<std::string, size_t> content;
 };
+
+/** A slot's player, team, or where they come from */
+std::string slotName(const json &players, const json &slot)
+{
+	std::string id = hd::text(hd::get(slot, "id"));
+	const json *team = id.empty() || id == "0" || !players.is_object() || !players.contains(id) ? nullptr
+												    : &players[id];
+	if (!team)
+		return hd::text(hd::get(slot, "source"));
+	const json *members = hd::get(*team, "player");
+	std::string name = members && members->size() == 1 ? "" : hd::text(hd::get(*team, "name"));
+	if (name.empty() && members && (members->is_object() || members->is_array()))
+		for (const json &member : *members)
+			if (std::string n = hd::text(hd::get(member, "name")); !n.empty())
+				name += (name.empty() ? "" : " / ") + n;
+	return name;
+}
+
+/** What templates fill in: the tournament's, and the leftmost set in focus's */
+std::map<std::string, std::string> placeholders(const Model &m, const json &info, const json &channel)
+{
+	std::string id;
+	for (const std::string &set : m.focus.sets)
+		if (id.empty() || m.placed.sets.at(set).x < m.placed.sets.at(id).x)
+			id = set;
+	const json &set = m.scene.bracket.contains("sets") && m.scene.bracket["sets"].contains(id)
+				  ? m.scene.bracket["sets"][id]
+				  : json::object();
+	std::map<std::string, std::string> values = {{"label", m.focus.label},
+						     {"tournament", hd::text(hd::get(info, "tournamentName"))},
+						     {"event", hd::text(hd::get(info, "eventName"))},
+						     {"phase", m.title.value("phase", "")},
+						     {"group", hd::text(hd::get(channel, "phaseGroup"))}};
+	if (const json *sides = hd::get(m.scene.bracket, "sides"); sides && sides->is_object())
+		for (const json &columns : *sides)
+			for (const json &column : columns.is_array() ? columns : json::array())
+				if (const json *sets = hd::get(column, "sets"); sets && sets->is_array())
+					for (const json &s : *sets)
+						if (hd::text(&s) == id)
+							values["round"] = hd::text(hd::get(column, "name"));
+	const json *seats = hd::get(set, "players"), *score = hd::get(set, "score");
+	for (size_t n = 0; n < 2; n++) {
+		std::string slot = std::to_string(n + 1);
+		if (seats && seats->is_array() && seats->size() > n)
+			values["player" + slot] = slotName(m.scene.players, (*seats)[n]);
+		if (score && score->is_array() && score->size() > n && !(*score)[n].is_null())
+			values["score" + slot] = hd::number(&(*score)[n]) == -1 ? "DQ" : hd::text(&(*score)[n]);
+	}
+	return values;
+}
+
+/** A template, its {placeholders} filled in */
+std::string fill(std::string text, const std::map<std::string, std::string> &values)
+{
+	for (const auto &[key, value] : values)
+		for (size_t at; (at = text.find("{" + key + "}")) != std::string::npos;)
+			text.replace(at, key.size() + 2, value);
+	return text;
+}
 
 struct Options {
 	/** The HyperDrive instance, "" for the default */
@@ -237,6 +460,8 @@ struct Texture {
 
 struct Element {
 	Kind kind = kSet;
+	/** A set whose score changed: when */
+	double flashAt = -1;
 	std::string id;
 	/** In world pixels (page pixels for the title and caption) */
 	Box box;
@@ -294,10 +519,29 @@ public:
 					   {&shapeParam_, "shape"},
 					   {&sizeParam_, "size"},
 					   {&radiusParam_, "radius"},
-					   {&pxParam_, "px"}})
+					   {&pxParam_, "px"},
+					   {&grayParam_, "gray"}})
 			*param = effect_ ? gs_effect_get_param_by_name(effect_, name) : nullptr;
 		bfree(error);
+		// Every parameter has a value before the first draw, whichever comes first
+		if (effect_) {
+			struct vec4 zero4;
+			struct vec2 zero2;
+			vec4_zero(&zero4);
+			vec2_zero(&zero2);
+			for (gs_eparam_t *param : {colorParam_, shapeParam_})
+				gs_effect_set_vec4(param, &zero4);
+			gs_effect_set_vec2(sizeParam_, &zero2);
+			for (gs_eparam_t *param : {modeParam_, radiusParam_, grayParam_})
+				gs_effect_set_float(param, 0);
+			gs_effect_set_float(pxParam_, 1);
+		}
 		world_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		kawase_ = gs_effect_create(kKawase, "hyperdrive-bracket-kawase.effect", &error);
+		bfree(error);
+		layer_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		for (gs_texrender_t *&level : levels_)
+			level = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 		obs_leave_graphics();
 		std::lock_guard<std::mutex> lock(sourcesMutex);
 		sources.insert(this);
@@ -321,6 +565,10 @@ public:
 		}
 		gs_texrender_destroy(world_);
 		gs_effect_destroy(effect_);
+		gs_texrender_destroy(layer_);
+		for (gs_texrender_t *level : levels_)
+			gs_texrender_destroy(level);
+		gs_effect_destroy(kawase_);
 		obs_leave_graphics();
 	}
 
@@ -455,8 +703,23 @@ public:
 		model->showTitle = s.value("title", true);
 		std::string titlePlace = s.value("title_position", "top_left");
 		model->titleBottom = titlePlace.rfind("bottom", 0) == 0;
-		model->titleStyle = {s.value("title_logo", true), s.value("title_style", "bar") == "floating",
-				     CaptionPlace::parse(titlePlace).column, s.value("title_opacity", 100) / 100.0};
+		TitleStyle &ts = model->titleStyle;
+		ts.logo = s.value("title_logo", true);
+		ts.fit = s.value("title_style", "bar") == "floating";
+		ts.align = CaptionPlace::parse(titlePlace).column;
+		ts.opacity = s.value("title_opacity", 100) / 100.0;
+		ts.logoRight = s.value("title_logo_side", "left") == "right";
+		ts.logoScale = s.value("title_logo_size", 100) / 100.0;
+		ts.topSize = s.value("title_top_size", 24);
+		ts.bottomSize = s.value("title_bottom_size", 20);
+		ts.accent = parseAccent(s.value("title_accent", "none"));
+		ts.accentSize = s.value("title_accent_size", 4);
+		// Read once, not at every state change
+		if (std::string logo = s.value("title_logo_file", ""); logo != logoPath_) {
+			logoPath_ = logo;
+			logoImage_ = logo.empty() ? QImage() : QImage(QString::fromStdString(logo));
+		}
+		ts.logoImage = logoImage_;
 		model->titleClear = model->titleStyle.fit && s.value("title_clear", true);
 		model->titleScale = std::max(10, s.value("title_size", 100)) / 100.0;
 		model->caption = CaptionPlace::parse(s.value("caption_position", "bottom_center"));
@@ -464,6 +727,17 @@ public:
 		model->padding = s.value("focus_padding", kPadding);
 		model->minZoom = s.value("min_zoom", 0) / 100.0;
 		model->easing = s.value("easing", "smooth");
+		model->idle = s.value("idle", "whole");
+		model->tourInterval = std::max(1, s.value("tour_interval", 6));
+		model->outOfFocus = s.value("out_of_focus", "fade");
+		model->vignette = s.value("vignette", 0) / 100.0;
+		std::string pulse = s.value("focus_pulse", "none");
+		model->pulse = pulse == "slow" ? 2.4 : pulse == "fast" ? 1.0 : 0;
+		model->introStyle = s.value("intro_style", "left");
+		model->introOrder = s.value("intro_order", "rounds");
+		model->captionMotion = s.value("caption_motion", "fade");
+		model->titleMotion = s.value("title_motion", "none");
+		model->scoreFlash = s.value("score_flash", "none") == "ring";
 		model->intro = s.value("intro", true);
 		model->maxTexture = s.value("max_texture", 4096);
 		model->scene.bracket = channel.contains("bracket") ? channel["bracket"] : json::object();
@@ -474,18 +748,31 @@ public:
 		model->background = background == "theme"    ? model->scene.theme.background
 				    : background == "custom" ? argb(s.value("background_color", 0u))
 							     : 0;
+		// Read once, here: the graphics thread only uploads it
+		std::string imagePath = background == "image" ? s.value("background_image", "") : "";
+		if (imagePath != imagePath_) {
+			imagePath_ = imagePath;
+			image_.reset();
+			if (!imagePath.empty()) {
+				image_.reset(new gs_image_file_ex_t(), [](gs_image_file_ex_t *image) {
+					obs_enter_graphics();
+					gs_image_file_ex_free(image);
+					obs_leave_graphics();
+					delete image;
+				});
+				gs_image_file_ex_init(image_.get(), imagePath.c_str(), GS_IMAGE_ALPHA_PREMULTIPLY);
+			}
+		}
+		model->image = image_;
+		model->imageFit = s.value("background_fit", "fill");
 		const json &info = input["info"];
 		std::string phase = hd::text(hd::get(channel, "phase"));
 		model->title = {{"tournament", hd::text(hd::get(info, "tournamentName"))},
 				{"event", hd::text(hd::get(info, "eventName"))},
 				{"phase", phase.empty() ? hd::text(hd::get(model->scene.bracket, "name")) : phase},
 				{"group", hd::text(hd::get(channel, "phaseGroup"))}};
-		for (auto &item : model->title.items())
-			if (!s.value("title_" + item.key(), true))
-				item.value() = "";
 		const Theme &theme = model->scene.theme;
 		size_t themeHash = hashOf(input["theme"].dump() + s.dump());
-		model->content[keyOf(kTitle, "")] = hashOf(model->title.dump()) ^ themeHash;
 		if (placed) {
 			model->placed = *placed;
 			model->world = {0, 0, placed->width, placed->height};
@@ -497,8 +784,41 @@ public:
 		}
 		model->focus = computeFocus(s.value("ignore_focus", false) ? nullptr : &input["focus"],
 					    &model->scene.bracket, model->placed, theme, model->world);
-		if (std::string glow = s.value("glow", "theme"); glow != "theme")
-			model->focus.glow = glow == "on";
+		// The templates: the caption's lines, and the title's zones (without the fields it hides)
+		std::map<std::string, std::string> values = placeholders(*model, info, channel);
+		CaptionStyle &cs = model->captionStyle;
+		if (model->focus.active) {
+			if (std::string caption = s.value("caption_text", ""); !caption.empty())
+				model->focus.label = fill(caption, values);
+			cs.subtitle = fill(s.value("caption_subtext", ""), values);
+		}
+		cs.accent = parseAccent(s.value("caption_accent", "under"));
+		cs.accentSize = s.value("caption_accent_size", 4);
+		std::string shape = s.value("caption_shape", "theme");
+		cs.radius = shape == "pill" ? 1e4 : shape == "square" ? 0 : -1;
+		cs.padding = s.value("caption_padding", 28);
+		cs.textScale = s.value("caption_text_size", 100) / 100.0;
+		cs.opacity = s.value("caption_opacity", 100) / 100.0;
+		std::string width = s.value("caption_width", "fit");
+		cs.width = width == "fixed"                             ? s.value("caption_fixed_width", 600)
+			   : width == "full" && model->caption.row != 1 ? model->width - 2 * model->captionMargin
+									: 0;
+		auto color = [&s](const char *key) {
+			uint32_t c = s.value(key, 0u);
+			return c >> 24 ? argb(c) | 0xff000000 : 0;
+		};
+		cs.background = color("color_caption_background");
+		cs.text = color("color_caption_text");
+		for (const char *field : {"tournament", "event", "phase", "group"})
+			if (!s.value("title_" + std::string(field), true))
+				values[field] = "";
+		model->title = json::object();
+		for (const char *zone :
+		     {"left_top", "left_bottom", "center_top", "center_bottom", "right_top", "right_bottom"})
+			model->title[zone] = fill(s.value("title_" + std::string(zone), ""), values);
+		ts.text = color("color_title_text");
+		ts.accentColor = color("color_title_accent") ? color("color_title_accent") : model->focus.color;
+		model->content[keyOf(kTitle, "")] = hashOf(model->title.dump()) ^ themeHash ^ ts.accentColor;
 		const Focus &focus = model->focus;
 		int maxZoom = s.value("max_zoom", 0);
 		model->maxZoom = maxZoom > 0 ? maxZoom / 100.0 : theme.maxZoom;
@@ -520,9 +840,12 @@ public:
 		if (!focus.active && held_ && s.value("idle", "whole") == "hold" && !s.value("ignore_focus", false))
 			model->focus.box = *held_;
 		model->focusKey = hashOf(input["focus"].dump() + "|" + s.dump() + "|" + input["theme"].dump());
-		model->content[keyOf(kLabel, "")] = hashOf(focus.label) ^ themeHash ^ focus.color;
-		if (!focus.label.empty())
-			model->captionWidth = paintLabel(focus.label, theme, focus.color, 0.05).at.w;
+		model->content[keyOf(kLabel, "")] = hashOf(focus.label + "\n" + cs.subtitle) ^ themeHash ^ focus.color;
+		if (!focus.label.empty()) {
+			Box caption = paintLabel(focus.label, theme, focus.color, 0.05, cs).at;
+			model->captionWidth = caption.w;
+			model->captionHeight = caption.h;
+		}
 		if (model->titleClear)
 			model->titleBox = paintTitle(model->title, theme, model->width / model->titleScale, 0.05,
 						     model->titleStyle)
@@ -543,8 +866,26 @@ public:
 						what += "focus" + std::to_string(focus.color);
 				}
 			model->content[keyOf(kSet, id)] = hashOf(what);
+			if (set.is_object())
+				model->scores[id] =
+					hashOf(set.value("score", json()).dump() + set.value("winner", json()).dump());
 		}
 		const json &sides = model->scene.bracket.contains("sides") ? model->scene.bracket["sides"] : json();
+		// The tour: each round, its name and its sets, column by column
+		for (const json &columns : sides)
+			for (const json &column : columns.is_array() ? columns : json::array()) {
+				auto header = model->placed.headers.find(hd::text(hd::get(column, "key")));
+				if (header == model->placed.headers.end())
+					continue;
+				Box box = header->second;
+				for (const json &id : column.value("sets", json::array()))
+					if (auto set = model->placed.sets.find(hd::text(&id));
+					    set != model->placed.sets.end())
+						box = unite(box, set->second);
+				model->tourBoxes.push_back(box);
+			}
+		std::stable_sort(model->tourBoxes.begin(), model->tourBoxes.end(),
+				 [](const Box &a, const Box &b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
 		for (const auto &[key, box] : model->placed.headers) {
 			std::string name;
 			for (const json &columns : sides)
@@ -568,8 +909,19 @@ public:
 					       ? model->scene.bracket["standings"].dump()
 					       : "") ^
 				hashOf(players.dump()) ^ themeHash;
+		// Lines out of decided sets, out of pending ones, and a player's run in the focus color
 		for (size_t i = 0; i < model->placed.lines.size(); i++) {
-			model->content[keyOf(kLine, std::to_string(i))] = themeHash;
+			const Line &line = model->placed.lines[i];
+			const json &from = sets.is_object() && sets.contains(line.from) ? sets[line.from] : json();
+			bool decided = hd::truthy(hd::get(from, "completed")) ||
+				       (from.contains("winner") && from["winner"].is_number());
+			uint32_t color = focus.mode == "player" && focus.lineFocused(line) ? focus.color
+					 : decided                                         ? theme.style.decided
+											   : theme.style.pending;
+			bool dashed = !decided && theme.style.dashPending;
+			model->lineLooks.push_back({color, dashed});
+			model->content[keyOf(kLine, std::to_string(i))] = themeHash ^ color ^
+									  static_cast<size_t>(dashed);
 			model->content[keyOf(kGlowLine, std::to_string(i))] = themeHash ^ focus.color;
 		}
 
@@ -593,7 +945,8 @@ public:
 		case kStandings:
 			return paintStandings(m.scene, *m.placed.standings, job.scale);
 		case kLine:
-			return paintLine(m.placed.lines[job.line], theme, job.scale);
+			return paintLine(m.placed.lines[job.line], theme, job.scale, 0, m.lineLooks[job.line].first,
+					 m.lineLooks[job.line].second);
 		case kGlowLine:
 			return paintLine(m.placed.lines[job.line], theme, job.scale, m.focus.color);
 		case kRing:
@@ -603,7 +956,7 @@ public:
 		case kTitle:
 			return paintTitle(m.title, theme, m.width / m.titleScale, job.scale, m.titleStyle);
 		case kLabel:
-			return paintLabel(m.focus.label, theme, m.focus.color, job.scale);
+			return paintLabel(m.focus.label, theme, m.focus.color, job.scale, m.captionStyle);
 		}
 		return {};
 	}
@@ -626,6 +979,8 @@ public:
 		// Before asking for more, so what was painted counts
 		obs_enter_graphics();
 		upload(t);
+		if (model_->image && model_->image->loaded && !model_->image->texture)
+			gs_image_file_ex_init_texture(model_->image.get());
 		for (auto &[key, e] : elements_)
 			if (e.old.tex && t - e.fadeStart >= time(kContentFade) && (e.kind != kLabel || t >= labelSwap_))
 				e.old.release();
@@ -636,6 +991,12 @@ public:
 			     return e.second.tex.tex || e.second.kind >= kTitle || e.second.kind == kRing;
 		     })))
 			startIntro(t);
+		// Nothing in focus: the next round, every so often
+		const Model &m = *model_;
+		if (m.idle == "tour" && !m.focus.active && !m.tourBoxes.empty() && t >= tourAt_ && hasView_) {
+			aim(m.tourBoxes[tour_++ % m.tourBoxes.size()], false, t, true);
+			tourAt_ = t + m.tourInterval;
+		}
 		request(t);
 		if (orderDirty_) {
 			order_.clear();
@@ -654,8 +1015,23 @@ public:
 
 	double viewportHeight() const { return std::max(1.0, model_->height - model_->titleRoom()); }
 
-	View viewNow(double t) const
+	bool drifting(double t) const
 	{
+		return model_->idle == "drift" && !model_->focus.active && (!moving_ || t >= moveStart_ + moveTime_);
+	}
+
+	/** Where the camera is; drifting, swaying around it unless asked for where it rests */
+	View viewNow(double t, bool drift = true) const
+	{
+		// Nothing in focus, drifting: a slow sway around the view, never still
+		if (drift && drifting(t)) {
+			View v = view_;
+			const double pi = 3.14159265358979;
+			v.scale *= 1.02 + 0.02 * std::sin(t * 2 * pi / 17);
+			v.cx += std::sin(t * 2 * pi / 23) * 0.03 * model_->width / v.scale;
+			v.cy += std::sin(t * 2 * pi / 29) * 0.03 * viewportHeight() / v.scale;
+			return v;
+		}
 		if (!moving_ || t >= moveStart_ + moveTime_)
 			return view_;
 		double k = std::max(0.0, (t - moveStart_) / moveTime_);
@@ -709,6 +1085,13 @@ public:
 					  model->caption.column != model_->caption.column);
 		bool refocus = rebuild || resized || model->focusKey != model_->focusKey;
 		bool animate = model_ && !rebuild && !resized;
+		// The sets whose score changed flash, if asked to
+		if (model_ && !rebuild && model->scoreFlash)
+			for (const auto &[id, score] : model->scores)
+				if (auto old = model_->scores.find(id);
+				    old != model_->scores.end() && old->second != score)
+					if (auto e = elements_.find(keyOf(kSet, id)); e != elements_.end())
+						e->second.flashAt = t;
 		model_ = model;
 		if (rebuild) {
 			clearElements();
@@ -812,21 +1195,34 @@ public:
 			labelShown_ = shown;
 		}
 
+		vignette_.go(f.active ? m.vignette : 0, t, animate ? time(theme.focusTime) : 0);
+		tourAt_ = t + m.tourInterval;
+		tour_ = 0;
+		aim(f.box, shown, t, animate);
+	}
+
+	/** The camera to a box, from wherever it is (even halfway through a move), the caption's room kept */
+	void aim(const Box &target, bool shown, double t, bool animate)
+	{
+		const Model &m = *model_;
+		const Theme &theme = m.scene.theme;
 		// The camera: from wherever it is, even halfway through a move
 		double vw = m.width, vh = viewportHeight();
 		auto fit = [&](const Room &room) {
-			View v = fitView(f.box, vw, vh, room, m.maxZoom, m.padding);
+			View v = fitView(target, vw, vh, room, m.maxZoom, m.padding);
 			v.scale = std::max(v.scale, std::min(m.minZoom, m.maxZoom));
 			return v;
 		};
-		Room room = shown ? captionRoom(m.caption, m.captionWidth, m.captionMargin) : Room{};
+		Room room = shown ? captionRoom(m.caption, m.captionWidth, m.captionMargin + m.captionInset(),
+						m.captionHeight)
+				  : Room{};
 		View to = fit(room);
 		// A floating title's corner kept clear, if asked to: what's in focus
 		// goes under (or over) it, or beside it, whichever is bigger
 		double k = m.titleScale, th = m.titleHeight();
 		Box title{m.titleBox.x * k, m.titleBottom ? vh - th : 0, m.titleBox.w * k, th};
-		Box onScreen{to.ax + (f.box.x - to.cx) * to.scale, to.ay + (f.box.y - to.cy) * to.scale,
-			     f.box.w * to.scale, f.box.h * to.scale};
+		Box onScreen{to.ax + (target.x - to.cx) * to.scale, to.ay + (target.y - to.cy) * to.scale,
+			     target.w * to.scale, target.h * to.scale};
 		if (m.titleClear && overlaps(title, onScreen)) {
 			Room below = room, beside = room;
 			double &side = m.titleBottom ? below.bottom : below.top;
@@ -870,7 +1266,9 @@ public:
 	{
 		const Model &m = *model_;
 		double vw = m.width, vh = viewportHeight();
-		View v = viewNow(t);
+		// Drifting, the pictures are painted once, as big as the sway gets: not again every frame
+		View v = viewNow(t, false);
+		double rest = drifting(t) ? v.scale * 1.04 : v.scale;
 		bool moving = moving_ && t < moveStart_ + moveTime_;
 		moving_ = moving;
 		// Where the camera will be, every 80 ms to the end of its move
@@ -910,7 +1308,7 @@ public:
 				priority = 1e6;
 			} else if (visible && !moving) {
 				// At rest: as sharp as can be
-				scale = v.scale;
+				scale = rest;
 				priority = 1000 - std::hypot((e.box.x + e.box.w / 2 - shown.x - shown.w / 2) / shown.w,
 							     (e.box.y + e.box.h / 2 - shown.y - shown.h / 2) / shown.h);
 			} else if (moving) {
@@ -1028,20 +1426,34 @@ public:
 			else if (e.kind == kLine || e.kind == kRound)
 				e.introAt = t + time(0.3);
 		}
-		std::stable_sort(sets.begin(), sets.end(), [](Element *a, Element *b) { return a->box.x < b->box.x; });
+		// Round by round, top to bottom, or from what's in focus out
+		const Model &m = *model_;
+		double fx = m.focus.box.x + m.focus.box.w / 2, fy = m.focus.box.y + m.focus.box.h / 2;
+		auto order = [&](const Element *e) {
+			double x = e->box.x + e->box.w / 2, y = e->box.y + e->box.h / 2;
+			return m.introOrder == "rows"    ? e->box.y * 1e4 + e->box.x
+			       : m.introOrder == "focus" ? std::hypot(x - fx, y - fy)
+							 : e->box.x * 1e4 + e->box.y;
+		};
+		std::stable_sort(sets.begin(), sets.end(), [&](Element *a, Element *b) { return order(a) < order(b); });
+		titleIntroAt_ = t;
 		double stagger = sets.empty() ? 0 : std::min(0.015, kStaggerTime / sets.size());
 		for (size_t i = 0; i < sets.size(); i++)
 			sets[i]->introAt = t + time(stagger * i);
 	}
 
-	void drawTexture(const Texture &tex, double x, double y, double scale, double alpha)
+	/** A picture, faded, and grayed when out of focus */
+	void drawTexture(const Texture &tex, double x, double y, double scale, double alpha, double gray = 0)
 	{
 		if (!tex.tex || alpha <= 0.002)
 			return;
 		struct vec4 color;
 		vec4_set(&color, static_cast<float>(alpha), static_cast<float>(alpha), static_cast<float>(alpha),
 			 static_cast<float>(alpha));
-		gs_effect_set_float(modeParam_, 0);
+		// The plain picture's path unless it's grayed
+		gs_effect_set_float(modeParam_, gray > 0 ? 4.0f : 0.0f);
+		if (gray > 0)
+			gs_effect_set_float(grayParam_, static_cast<float>(gray));
 		gs_effect_set_texture(imageParam_, tex.tex);
 		gs_effect_set_vec4(colorParam_, &color);
 		gs_matrix_push();
@@ -1082,12 +1494,129 @@ public:
 		gs_matrix_pop();
 	}
 
-	void drawElement(const Element &e, double x, double y, double scale, double alpha, double t)
+	/** The background picture: fill (its middle, cropped), fit (all of it, in the middle), stretch or tile */
+	static void drawPicture(gs_texture_t *tex, const std::string &fit, double w, double h)
+	{
+		gs_effect_t *effect = obs_get_base_effect(OBS_EFFECT_DEFAULT);
+		gs_effect_set_texture(gs_effect_get_param_by_name(effect, "image"), tex);
+		double iw = gs_texture_get_width(tex), ih = gs_texture_get_height(tex);
+		double scale = fit == "fill" ? std::max(w / iw, h / ih) : std::min(w / iw, h / ih);
+		while (gs_effect_loop(effect, "Draw")) {
+			gs_matrix_push();
+			if (fit == "tile") {
+				for (double y = 0; y < h; y += ih)
+					for (double x = 0; x < w; x += iw) {
+						gs_matrix_push();
+						gs_matrix_translate3f(static_cast<float>(x), static_cast<float>(y), 0);
+						gs_draw_sprite_subregion(tex, 0, 0, 0,
+									 static_cast<uint32_t>(std::min(iw, w - x)),
+									 static_cast<uint32_t>(std::min(ih, h - y)));
+						gs_matrix_pop();
+					}
+			} else if (fit == "stretch") {
+				gs_draw_sprite(tex, 0, static_cast<uint32_t>(w), static_cast<uint32_t>(h));
+			} else if (fit == "fill") {
+				double cw = w / scale, ch = h / scale;
+				gs_matrix_scale3f(static_cast<float>(scale), static_cast<float>(scale), 1);
+				gs_draw_sprite_subregion(tex, 0, static_cast<uint32_t>((iw - cw) / 2),
+							 static_cast<uint32_t>((ih - ch) / 2),
+							 static_cast<uint32_t>(cw), static_cast<uint32_t>(ch));
+			} else {
+				gs_matrix_translate3f(static_cast<float>((w - iw * scale) / 2),
+						      static_cast<float>((h - ih * scale) / 2), 0);
+				gs_draw_sprite(tex, 0, static_cast<uint32_t>(iw * scale),
+					       static_cast<uint32_t>(ih * scale));
+			}
+			gs_matrix_pop();
+		}
+	}
+
+	void drawElement(const Element &e, double x, double y, double scale, double alpha, double t, double gray = 0)
 	{
 		double fade = e.old.tex ? std::min(1.0, (t - e.fadeStart) / std::max(0.001, time(kContentFade))) : 1;
 		if (e.old.tex && fade < 1)
-			drawTexture(e.old, x, y, scale, alpha);
-		drawTexture(e.tex, x, y, scale, alpha * easeSine(fade));
+			drawTexture(e.old, x, y, scale, alpha, gray);
+		drawTexture(e.tex, x, y, scale, alpha * easeSine(fade), gray);
+	}
+
+	/** How far out of focus a piece is, 0 to 1: grayed or blurred as much */
+	double outOfFocus(const Element &e, double t) const
+	{
+		bool dims = e.kind == kSet || e.kind == kLine || e.kind == kRound || e.kind == kByes ||
+			    e.kind == kStandings;
+		double dim = model_->scene.theme.focusDim;
+		return dims && dim < 1 ? std::clamp((1 - e.opacity.at(t)) / (1 - dim), 0.0, 1.0) : 0;
+	}
+
+	/**
+	 * The pieces through the viewport: only those blurred out of focus (1), or all of them (0), those
+	 * blurred out of focus faded as much again (as the blur comes in, they go)
+	 */
+	void drawPieces(int which, double t, const View &v, const Box &shown, double blurredAlpha = 1)
+	{
+		const Model &m = *model_;
+		bool blur = m.outOfFocus == "blur";
+		for (const Element *e : order_) {
+			if (introPending_ || e->kind == kTitle || e->kind == kLabel ||
+			    !overlaps(e->tex.tex ? e->tex.at : e->box, shown))
+				continue;
+			double out = outOfFocus(*e, t);
+			bool blurred = blur && out > 0.001;
+			if ((which == 1 && !blurred) || (which == 0 && blurred && blurredAlpha <= 0.002))
+				continue;
+			double alpha = e->opacity.at(t) * (which == 0 && blurred ? blurredAlpha : 1), dx = 0, dy = 0;
+			if (e->introAt >= 0) {
+				double k = std::clamp((t - e->introAt) / time(e->kind == kSet ? kSetIn : kFadeTime),
+						      0.0, 1.0);
+				double eased = 1 - (1 - k) * (1 - k);
+				alpha *= eased;
+				if (e->kind == kSet) {
+					const std::string &from = m.introStyle;
+					(from == "up" || from == "down" ? dy : dx) += (from == "right" || from == "up"
+											       ? 40
+										       : from == "fade" ? 0
+													: -40) *
+										      (1 - eased);
+				}
+			}
+			double x = v.left() + dx * v.scale, y = v.top() + dy * v.scale;
+			// The outlines pulse, if asked to
+			if (m.pulse > 0 && (e->kind == kRing || e->kind == kGlowLine))
+				alpha *= 0.6 + 0.4 * (0.5 + 0.5 * std::cos(t * 2 * 3.14159265358979 / m.pulse));
+			if (e->kind == kRing) {
+				drawShape(1, m.placed.sets.at(e->id), e->box, x, y, v.scale, m.focus.color, alpha);
+				continue;
+			}
+			// The cards' shadows, under them once they're painted
+			bool card = e->kind == kSet ||
+				    ((e->kind == kRound || e->kind == kPin) && m.scene.theme.roundNames);
+			if (card && e->tex.tex)
+				drawShape(2, e->box, grow(e->box, 8), x, y, v.scale, 0xff000000,
+					  alpha * m.scene.theme.shadow);
+			drawElement(*e, x, y, v.scale, alpha, t, m.outOfFocus == "desaturate" ? out : 0);
+			// A score changed: the set flashes
+			if (e->kind == kSet && e->flashAt >= 0 && t - e->flashAt < time(0.9))
+				drawShape(1, e->box, grow(e->box, 36), x, y, v.scale, m.scene.theme.winner,
+					  1 - (t - e->flashAt) / time(0.9));
+		}
+	}
+
+	/** One of the blur's passes, into a level as big as asked */
+	gs_texture_t *kawasePass(gs_texrender_t *level, const char *technique, gs_texture_t *from, uint32_t w,
+				 uint32_t h, uint32_t stepW, uint32_t stepH)
+	{
+		struct vec2 step;
+		vec2_set(&step, 1.0f / static_cast<float>(stepW), 1.0f / static_cast<float>(stepH));
+		gs_texrender_reset(level);
+		if (!gs_texrender_begin(level, w, h))
+			return from;
+		gs_ortho(0, static_cast<float>(w), 0, static_cast<float>(h), -100, 100);
+		gs_effect_set_texture(gs_effect_get_param_by_name(kawase_, "image"), from);
+		gs_effect_set_vec2(gs_effect_get_param_by_name(kawase_, "texel_step"), &step);
+		while (gs_effect_loop(kawase_, technique))
+			gs_draw_sprite(from, 0, w, h);
+		gs_texrender_end(level);
+		return gs_texrender_get_texture(level);
 	}
 
 	void render()
@@ -1106,48 +1635,59 @@ public:
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 		gs_technique_t *tech = gs_effect_get_technique(effect_, "Draw");
 
-		// The world, through the viewport: once per frame
-		if (!worldDrawn_)
-			gs_texrender_reset(world_);
-		if (!worldDrawn_ && gs_texrender_begin(world_, vw, vh)) {
+		// The world, through the viewport: once per frame. Blurring what's out of focus, that's drawn
+		// on a layer of its own at half size, blurred once, then the rest drawn sharp over it
+		if (!worldDrawn_) {
 			worldDrawn_ = true;
+			Box shown = v.shows(vw, vh);
 			struct vec4 clear;
 			vec4_zero(&clear);
-			gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
-			gs_ortho(0, static_cast<float>(vw), 0, static_cast<float>(vh), -100, 100);
-			gs_technique_begin(tech);
-			gs_technique_begin_pass(tech, 0);
-			Box shown = v.shows(vw, vh);
-			for (const Element *e : order_) {
-				if (introPending_ || e->kind == kTitle || e->kind == kLabel ||
-				    !overlaps(e->tex.tex ? e->tex.at : e->box, shown))
-					continue;
-				double alpha = e->opacity.at(t), dx = 0;
-				if (e->introAt >= 0) {
-					double k = std::clamp((t - e->introAt) /
-								      time(e->kind == kSet ? kSetIn : kFadeTime),
-							      0.0, 1.0);
-					double eased = 1 - (1 - k) * (1 - k);
-					alpha *= eased;
-					if (e->kind == kSet)
-						dx = -40 * (1 - eased);
-				}
-				double x = v.left() + dx * v.scale;
-				if (e->kind == kRing) {
-					drawShape(1, m.placed.sets.at(e->id), e->box, x, v.top(), v.scale,
-						  m.focus.color, alpha);
-					continue;
-				}
-				// The cards' shadows, under them once they're painted
-				bool card = e->kind == kSet ||
-					    ((e->kind == kRound || e->kind == kPin) && m.scene.theme.roundNames);
-				if (card && e->tex.tex)
-					drawShape(2, e->box, grow(e->box, 8), x, v.top(), v.scale, 0xff000000, alpha);
-				drawElement(*e, x, v.top(), v.scale, alpha, t);
+			double amount = 0;
+			if (m.outOfFocus == "blur" && kawase_ && !introPending_)
+				for (const Element *e : order_)
+					amount = std::max(amount, outOfFocus(*e, t));
+			gs_texture_t *blurred = nullptr;
+			uint32_t hw = std::max(1u, vw / 2), hh = std::max(1u, vh / 2);
+			gs_texrender_reset(layer_);
+			if (amount > 0.001 && gs_texrender_begin(layer_, hw, hh)) {
+				gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+				gs_ortho(0, static_cast<float>(vw), 0, static_cast<float>(vh), -100, 100);
+				gs_technique_begin(tech);
+				gs_technique_begin_pass(tech, 0);
+				drawPieces(1, t, v, shown);
+				gs_technique_end_pass(tech);
+				gs_technique_end(tech);
+				gs_texrender_end(layer_);
+				// Halved twice, doubled back once: each pass replaces what it draws
+				gs_blend_state_push();
+				gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+				blurred = gs_texrender_get_texture(layer_);
+				for (int i = 1; i <= kKawaseLevels; i++)
+					blurred = kawasePass(levels_[i - 1], "Down", blurred, std::max(1u, hw >> i),
+							     std::max(1u, hh >> i), std::max(1u, hw >> i),
+							     std::max(1u, hh >> i));
+				for (int i = kKawaseLevels - 1; i >= 1; i--)
+					blurred = kawasePass(levels_[2 * kKawaseLevels - 1 - i], "Up", blurred,
+							     std::max(1u, hw >> i), std::max(1u, hh >> i),
+							     std::max(1u, hw >> (i + 1)), std::max(1u, hh >> (i + 1)));
+				gs_blend_state_pop();
 			}
-			gs_technique_end_pass(tech);
-			gs_technique_end(tech);
-			gs_texrender_end(world_);
+			gs_texrender_reset(world_);
+			if (gs_texrender_begin(world_, vw, vh)) {
+				gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+				gs_ortho(0, static_cast<float>(vw), 0, static_cast<float>(vh), -100, 100);
+				gs_technique_begin(tech);
+				gs_technique_begin_pass(tech, 0);
+				// The blur, stretched smoothly back to the viewport, coming in as the pieces go
+				double k = easeSine(amount);
+				if (blurred)
+					drawTexture({blurred, {0, 0, static_cast<double>(vw), static_cast<double>(vh)}},
+						    0, 0, 1, k);
+				drawPieces(0, t, v, shown, blurred ? 1 - k : 1);
+				gs_technique_end_pass(tech);
+				gs_technique_end(tech);
+				gs_texrender_end(world_);
+			}
 		}
 
 		// The page: the background, the title, the world under or over it, the caption
@@ -1161,20 +1701,43 @@ public:
 			while (gs_effect_loop(solid, "Solid"))
 				gs_draw_sprite(nullptr, 0, m.width, m.height);
 		}
+		if (gs_texture_t *image = m.image ? m.image->texture : nullptr)
+			drawPicture(image, m.imageFit, m.width, m.height);
 		gs_technique_begin(tech);
 		gs_technique_begin_pass(tech, 0);
 		double top = m.titleBottom ? 0 : m.titleRoom();
 		Texture world{gs_texrender_get_texture(world_),
 			      {0, 0, static_cast<double>(vw), static_cast<double>(vh)}};
 		drawTexture(world, 0, top, 1, 1);
-		if (m.showTitle)
-			drawElement(elements_[keyOf(kTitle, "")], 0, m.titleBottom ? m.height - m.titleHeight() : 0,
-				    m.titleScale, 1, t);
+		// Dark edges, while something's in focus
+		if (double a = vignette_.at(t); a > 0.002)
+			drawShape(3, {0, 0, 1, 1}, {0, 0, static_cast<double>(m.width), static_cast<double>(m.height)},
+				  0, 0, 1, 0xff000000, a);
+		if (m.showTitle) {
+			// Coming in with the intro: faded or slid in from its edge
+			double k = m.titleMotion == "none" || titleIntroAt_ < 0
+					   ? 1
+					   : easeOut(std::clamp((t - titleIntroAt_) / std::max(0.001, time(0.6)), 0.0,
+								1.0));
+			double slide = m.titleMotion == "slide" ? (1 - k) * m.titleHeight() * (m.titleBottom ? 1 : -1)
+								: 0;
+			drawElement(elements_[keyOf(kTitle, "")], 0,
+				    (m.titleBottom ? m.height - m.titleHeight() : 0) + slide, m.titleScale,
+				    m.titleMotion == "none" ? 1 : k, t);
+		}
 		const Element &label = elements_[keyOf(kLabel, "")];
 		const Texture &caption = t < labelSwap_ && label.old.tex ? label.old : label.tex;
-		auto [cx, cy] = captionAt(m.caption, {0, top, static_cast<double>(m.width), static_cast<double>(vh)},
-					  caption.at.w, caption.at.h, m.captionMargin);
-		drawTexture(caption, cx, cy, 1, labelAlpha(t));
+		double inset = m.captionInset();
+		auto [cx, cy] = captionAt(
+			m.caption, {0, top + (m.titleBottom ? 0 : inset), static_cast<double>(m.width), vh - inset},
+			caption.at.w, caption.at.h, m.captionMargin);
+		// Sliding: from its edge as it fades in, back as it fades out
+		double a = labelAlpha(t), off = m.captionMotion == "slide" ? (1 - a) * 40 : 0;
+		if (m.caption.row == 1)
+			cx += m.caption.column == 0 ? -off : off;
+		else
+			cy += m.caption.row == 0 ? -off : off;
+		drawTexture(caption, cx, cy, 1, a);
 		gs_technique_end_pass(tech);
 		gs_technique_end(tech);
 
@@ -1202,6 +1765,9 @@ private:
 	// The source's thread's
 	json lastInput_;
 	bool warned_ = false;
+	std::string imagePath_, logoPath_;
+	std::shared_ptr<gs_image_file_ex_t> image_;
+	QImage logoImage_;
 	/** What was last in focus, on the bracket of a signature */
 	std::optional<Box> held_;
 	size_t heldSignature_ = 0;
@@ -1213,7 +1779,10 @@ private:
 	bool orderDirty_ = true;
 	bool introPending_ = false;
 	double builtAt_ = 0;
-	gs_effect_t *effect_ = nullptr;
+	gs_effect_t *effect_ = nullptr, *kawase_ = nullptr;
+	/** What's out of focus at half size, before it's blurred; the blur's levels: ¼, ⅛, then ¼ again */
+	gs_texrender_t *layer_ = nullptr, *levels_[2 * kKawaseLevels - 1] = {};
+	gs_eparam_t *grayParam_ = nullptr;
 	gs_eparam_t *imageParam_ = nullptr, *colorParam_ = nullptr, *modeParam_ = nullptr, *shapeParam_ = nullptr,
 		    *sizeParam_ = nullptr, *radiusParam_ = nullptr, *pxParam_ = nullptr;
 	double frame_ = 0;
@@ -1226,6 +1795,10 @@ private:
 	bool labelShown_ = false;
 	Anim labelOut_{0, 0, 0, 0}, labelIn_{0, 0, 0, 0};
 	double labelSwap_ = 0;
+	/** The dark edges' strength; the tour's next move and round; the title's intro */
+	Anim vignette_{0, 0, 0, 0};
+	double tourAt_ = 0, titleIntroAt_ = -1;
+	size_t tour_ = 0;
 };
 
 // ---------------------------------------------------------------------
@@ -1261,12 +1834,48 @@ void getDefaults(obs_data_t *settings)
 		obs_data_set_default_bool(settings, key, true);
 	for (const char *key : kThemeChoices)
 		obs_data_set_default_string(settings, key, "theme");
+	for (const char *key : kToggles)
+		obs_data_set_default_string(settings, key, "theme");
+	for (const char *mode : kGlowModes)
+		obs_data_set_default_string(settings, ("glow_" + std::string(mode)).c_str(), "theme");
 	for (auto [key, value] : {std::pair<const char *, const char *>{"caption_position", "bottom_center"},
 				  {"idle", "whole"},
 				  {"easing", "smooth"},
 				  {"background", "none"},
 				  {"title_style", "bar"},
-				  {"title_position", "top_left"}})
+				  {"title_position", "top_left"},
+				  {"background_fit", "fill"},
+				  {"round_accent", "under"},
+				  {"caption_accent", "under"},
+				  {"caption_shape", "theme"},
+				  {"caption_width", "fit"},
+				  {"title_left_top", "{tournament}"},
+				  {"title_left_bottom", "{event}"},
+				  {"title_right_top", "{phase}"},
+				  {"title_right_bottom", "{group}"},
+				  {"title_logo_side", "left"},
+				  {"title_accent", "none"},
+				  {"loser_mark", "none"},
+				  {"winner_mark", "none"},
+				  {"score_side", "right"},
+				  {"live_marker", "none"},
+				  {"sponsor_tag", "accent"},
+				  {"sponsor_separator", " "},
+				  {"long_names", "squeeze"},
+				  {"seed_style", "plain"},
+				  {"seed_side", "left"},
+				  {"icon_shape", "theme"},
+				  {"name_weight", "bold"},
+				  {"line_shape", "square"},
+				  {"arrow_shape", "theme"},
+				  {"standings_columns", "rank,name,record,points,diff,buchholz"},
+				  {"out_of_focus", "fade"},
+				  {"focus_pulse", "none"},
+				  {"intro_style", "left"},
+				  {"intro_order", "rounds"},
+				  {"caption_motion", "fade"},
+				  {"title_motion", "none"},
+				  {"score_flash", "none"}})
 		obs_data_set_default_string(settings, key, value);
 	for (auto [key, value] : {std::pair<const char *, long long>{"width", 1920},
 				  {"max_zoom", 0},
@@ -1278,6 +1887,30 @@ void getDefaults(obs_data_t *settings)
 				  {"title_opacity", 100},
 				  {"max_texture", 4096},
 				  {"focus_dim", -1},
+				  {"text_size", 100},
+				  {"line_width", 5},
+				  {"shadow", 100},
+				  {"corner_radius", -1},
+				  {"highlight_top", -1},
+				  {"round_accent_size", 4},
+				  {"caption_accent_size", 4},
+				  {"caption_fixed_width", 600},
+				  {"caption_padding", 28},
+				  {"caption_text_size", 100},
+				  {"caption_opacity", 100},
+				  {"title_top_size", 24},
+				  {"title_bottom_size", 20},
+				  {"title_logo_size", 100},
+				  {"title_accent_size", 4},
+				  {"loser_fade", 40},
+				  {"score_width", 52},
+				  {"score_size", 100},
+				  {"icon_size", 100},
+				  {"letter_spacing", 1},
+				  {"round_text_size", 100},
+				  {"round_corners", -1},
+				  {"tour_interval", 6},
+				  {"vignette", 0},
 				  {"focus_time", -1},
 				  {"speed", -1},
 				  {"focus_color", 0xff00b8ff},
@@ -1322,6 +1955,79 @@ bool useCanvasSize(obs_properties_t *, obs_property_t *, void *data)
 	return true;
 }
 
+/**
+ * A look: the design back to its defaults (not what picks the bracket, nor its size), then the look's
+ * settings ("#rrggbb" strings are colors)
+ */
+bool applyLook(void *data, const char *values)
+{
+	obs_source_t *self = static_cast<Source *>(data)->self();
+	obs_data_t *settings = obs_source_get_settings(self);
+	std::vector<std::string> keys;
+	for (obs_data_item_t *item = obs_data_first(settings); item; obs_data_item_next(&item))
+		keys.push_back(obs_data_item_get_name(item));
+	for (const std::string &key : keys)
+		if (key != "instance" && key != "channel" && key != "width" && key != "height" && key != "ignore_focus")
+			obs_data_unset_user_value(settings, key.c_str());
+	// Kept alive for the loop: items() only refers to it
+	json look = json::parse(values);
+	for (const auto &[key, value] : look.items()) {
+		std::string text = value.is_string() ? value.get<std::string>() : "";
+		unsigned r, g, b;
+		if (value.is_boolean())
+			obs_data_set_bool(settings, key.c_str(), value.get<bool>());
+		else if (value.is_number())
+			obs_data_set_int(settings, key.c_str(), value.get<long long>());
+		else if (text.size() == 7 && std::sscanf(text.c_str(), "#%2x%2x%2x", &r, &g, &b) == 3)
+			obs_data_set_int(settings, key.c_str(), 0xff000000u | b << 16 | g << 8 | r);
+		else
+			obs_data_set_string(settings, key.c_str(), text.c_str());
+	}
+	obs_source_update(self, nullptr);
+	obs_data_release(settings);
+	return true;
+}
+
+const std::pair<const char *, obs_property_clicked_t> kLooks[] = {
+	{"classic",
+	 [](obs_properties_t *, obs_property_t *, void *data) {
+		 return applyLook(data, "{}");
+	 }},
+	{"minimal",
+	 [](obs_properties_t *, obs_property_t *, void *data) {
+		 return applyLook(data, R"({"shadow": 0, "line_width": 3, "corner_radius": 4, "text_outline": "off",
+			"caption_accent": "left", "caption_accent_size": 3, "caption_shape": "square", "round_accent_size": 2,
+			"winner_mark": "bar", "score_width": 44, "color_lines": "#4b4f5c", "focus_dim": 45,
+			"icon_shape": "square", "title_opacity": 90})");
+	 }},
+	{"neon",
+	 [](obs_properties_t *, obs_property_t *, void *data) {
+		 return applyLook(data, R"({"color_background": "#0d0b1e", "color_lines": "#7c3aed",
+			"color_winner": "#22d3ee", "color_on_winner": "#04121a", "color_accent": "#f472b6",
+			"color_score": "#1a1633", "custom_focus_color": true, "focus_color": "#22d3ee", "focus_pulse": "slow",
+			"corner_radius": 16, "line_width": 4, "line_shape": "rounded", "shadow": 160, "caption_accent": "outline",
+			"caption_shape": "pill", "round_accent": "outline", "vignette": 40, "background": "custom",
+			"background_color": "#07060f", "icon_shape": "circle", "seed_style": "badge", "winner_mark": "color",
+			"title_accent": "under", "live_marker": "dot", "out_of_focus": "desaturate"})");
+	 }},
+	{"broadcast",
+	 [](obs_properties_t *, obs_property_t *, void *data) {
+		 return applyLook(data,
+				  R"({"uppercase": "on", "text_size": 105, "shadow": 180, "caption_accent": "fill",
+			"caption_shape": "square", "caption_width": "full", "caption_subtext": "{player1} vs {player2}",
+			"title_accent": "under", "title_accent_size": 6, "winner_mark": "check", "live_marker": "edge",
+			"score_size": 110, "letter_spacing": 2, "seed_style": "hash", "pending_dashed": true,
+			"intro_style": "up", "title_motion": "slide", "caption_motion": "slide", "score_flash": "ring"})");
+	 }},
+};
+
+bool openEditor(obs_properties_t *, obs_property_t *, void *data)
+{
+	bracket_editor::show(static_cast<Source *>(data)->self(), true);
+	return false;
+}
+
+// The groups are the editor's: OBS's properties show only what picks the bracket
 obs_properties_t *getProperties(void *data)
 {
 	obs_properties_t *props = obs_properties_create();
@@ -1346,16 +2052,94 @@ obs_properties_t *getProperties(void *data)
 	obs_properties_add_bool(props, "ignore_focus", text("IgnoreFocus"));
 	obs_properties_add_int(props, "width", obs_module_text("HyperDrive.Layout.Width"), 1, 8192, 1);
 	obs_properties_add_int(props, "height", obs_module_text("HyperDrive.Layout.Height"), 1, 8192, 1);
-	if (data)
+	if (data) {
 		obs_properties_add_button2(props, "canvas_size", text("CanvasSize"), useCanvasSize, data);
+		obs_property_set_long_description(obs_properties_add_button2(props, "open_editor", text("OpenEditor"),
+									     openEditor, data),
+						  text("OpenEditor.Help"));
+	}
 
-	obs_properties_t *camera = obs_properties_create();
-	obs_property_set_long_description(addInt(camera, "max_zoom", "MaxZoom", 0, 500, 10, "%"), text("MaxZoom.Help"));
-	obs_property_set_long_description(addInt(camera, "min_zoom", "MinZoom", 0, 500, 10, "%"), text("MinZoom.Help"));
-	addInt(camera, "focus_padding", "Padding", 0, 400, 4, " px");
-	addList(camera, "idle", "Idle", {"whole", "hold"});
-	addList(camera, "easing", "Easing", {"smooth", "sine", "out", "linear"});
-	obs_properties_add_group(props, "camera", text("Camera"), OBS_GROUP_NORMAL, camera);
+	// The groups are the editor's pages, in its sections' order: hidden in OBS's properties
+	auto group = [props](const char *name, const char *label, obs_properties_t *content,
+			     obs_group_type type = OBS_GROUP_NORMAL) {
+		obs_property_set_visible(obs_properties_add_group(props, name, text(label), type, content), false);
+	};
+	// The installed fonts, listed once for the four lists
+	std::vector<QByteArray> families;
+	for (const QString &family : QFontDatabase::families())
+		families.push_back(family.toUtf8());
+	auto addFont = [&families](obs_properties_t *to, const char *key, const char *label) {
+		obs_property_t *list =
+			obs_properties_add_list(to, key, text(label), OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
+		obs_property_list_add_string(list, text("Choice.theme"), "");
+		for (const QByteArray &family : families)
+			obs_property_list_add_string(list, family.constData(), family.constData());
+	};
+	auto addColor = [](obs_properties_t *to, const std::string &key, const std::string &label) {
+		return obs_properties_add_color(to, ("color_" + key).c_str(), text(label));
+	};
+
+	// Looks: many settings at once
+	if (data) {
+		obs_properties_t *looks = obs_properties_create();
+		for (const auto &[key, apply] : kLooks)
+			obs_property_set_long_description(
+				obs_properties_add_button2(looks, ("look_" + std::string(key)).c_str(),
+							   text("Looks." + std::string(key)), apply, data),
+				text("Looks." + std::string(key) + ".Help"));
+		group("looks", "Looks", looks);
+	}
+
+	obs_properties_t *sets = obs_properties_create();
+	addInt(sets, "loser_fade", "LoserFade", 0, 90, 5, "%");
+	addList(sets, "loser_mark", "LoserMark", {"none", "strike", "italic"}, "Mark");
+	addList(sets, "winner_mark", "WinnerMark", {"none", "bar", "check", "color"}, "Mark");
+	addList(sets, "score_side", "ScoreSide", {"right", "left"}, "Side");
+	addInt(sets, "score_width", "ScoreWidth", 30, 120, 2, " px");
+	addInt(sets, "score_size", "ScoreSize", 50, 200, 5, "%");
+	addList(sets, "live_marker", "LiveMarker", {"none", "dot", "edge"});
+	addList(sets, "sponsor_tag", "SponsorTag", {"accent", "text", "hidden"});
+	obs_properties_add_text(sets, "sponsor_separator", text("SponsorSeparator"), OBS_TEXT_DEFAULT);
+	addList(sets, "long_names", "LongNames", {"squeeze", "ellipsis"});
+	addList(sets, "seed_style", "SeedStyle", {"plain", "hash", "badge"});
+	addList(sets, "seed_side", "SeedSide", {"left", "right"}, "Side");
+	addList(sets, "icon_shape", "IconShape", {"theme", "square", "rounded", "circle"});
+	addInt(sets, "icon_size", "IconSize", 50, 150, 5, "%");
+	group("sets", "Sets", sets);
+
+	obs_properties_t *lines = obs_properties_create();
+	addList(lines, "line_shape", "LineShape", {"square", "rounded", "diagonal"});
+	addInt(lines, "line_width", "LineWidth", 1, 20, 1, " px");
+	addColor(lines, "line_decided", "Color.line_decided");
+	addColor(lines, "line_pending", "Color.line_pending");
+	obs_properties_add_bool(lines, "pending_dashed", text("PendingDashed"));
+	addList(lines, "arrow_shape", "ArrowShape", {"theme", "pill", "square"}, "CaptionShape");
+	addColor(lines, "arrow_background", "Color.arrow_background");
+	addColor(lines, "arrow_text", "Color.arrow_text");
+	group("lines", "Lines", lines);
+
+	obs_properties_t *rounds = obs_properties_create();
+	addColor(rounds, "round_background", "Color.round_background");
+	addColor(rounds, "round_text", "Color.text");
+	addInt(rounds, "round_text_size", "TextSize", 50, 200, 5, "%");
+	addInt(rounds, "round_corners", "CornerRadius", -1, 40, 1, " px");
+	addList(rounds, "round_accent", "RoundAccent", {"under", "over", "left", "outline", "fill", "none"}, "Accent");
+	addInt(rounds, "round_accent_size", "AccentSize", 1, 16, 1, " px");
+	addFont(rounds, "round_font", "RoundFont");
+	group("rounds", "Rounds", rounds);
+
+	// Not "standings": the switch that shows them has that name
+	obs_properties_t *standings = obs_properties_create();
+	addList(standings, "identifier", "Identifier", {"theme", "on", "off"}, "Choice");
+	addInt(standings, "highlight_top", "HighlightTop", -1, 32, 1, "");
+	addColor(standings, "standings_top", "Color.standings_top");
+	for (const char *key : {"game_diff", "points", "buchholz"})
+		addList(standings, key, "Column." + std::string(key), {"theme", "on", "off"}, "Choice");
+	obs_property_set_long_description(obs_properties_add_text(standings, "standings_columns", text("Columns"),
+								  OBS_TEXT_DEFAULT),
+					  text("Columns.Help"));
+	obs_properties_add_bool(standings, "standings_zebra", text("Zebra"));
+	group("extras", "StandingsGroup", standings);
 
 	obs_properties_t *theme = obs_properties_create();
 	obs_property_set_long_description(addInt(theme, "focus_dim", "FocusDim", -1, 100, 1, "%"), text("Theme.Help"));
@@ -1363,27 +2147,79 @@ obs_properties_t *getProperties(void *data)
 					  text("Theme.Help"));
 	obs_property_set_long_description(addInt(theme, "speed", "Speed", -1, 400, 5, "%"), text("Theme.Help"));
 	for (const char *key : kThemeChoices)
-		addList(theme, key, "Choice." + std::string(key), {"theme", "on", "off"}, "Choice");
-	obs_properties_add_bool(theme, "custom_focus_color", text("CustomFocusColor"));
-	obs_properties_add_color(theme, "focus_color", text("FocusColor"));
-	obs_properties_add_group(props, "theme", text("Theme"), OBS_GROUP_NORMAL, theme);
+		if (strcmp(key, "glow"))
+			addList(theme, key, "Choice." + std::string(key), {"theme", "on", "off"}, "Choice");
+	group("theme", "Theme", theme);
 
-	obs_properties_t *look = obs_properties_create();
-	addList(look, "background", "Background", {"none", "theme", "custom"});
-	obs_properties_add_color_alpha(look, "background_color", text("BackgroundColor"));
-	obs_properties_add_bool(look, "intro", text("Intro"));
-	obs_properties_add_bool(look, "standings", text("Standings"));
-	obs_properties_add_bool(look, "byes", text("Byes"));
-	addList(look, "caption_position", "Caption",
+	obs_properties_t *colors = obs_properties_create();
+	for (const char *key : {"text", "background", "accent", "score", "score_text", "winner", "on_winner", "lines",
+				"chip", "chip_text", "winners", "losers"})
+		addColor(colors, key, "Color." + std::string(key));
+	group("colors", "Colors", colors);
+
+	obs_properties_t *type = obs_properties_create();
+	addFont(type, "font", "Font");
+	addInt(type, "text_size", "TextSize", 50, 200, 5, "%");
+	addList(type, "uppercase", "Uppercase", {"theme", "on", "off"}, "Toggle");
+	addList(type, "text_outline", "TextOutline", {"theme", "on", "off"}, "Toggle");
+	addFont(type, "name_font", "NameFont");
+	addList(type, "name_weight", "NameWeight", {"bold", "normal"});
+	addFont(type, "score_font", "ScoreFont");
+	addInt(type, "letter_spacing", "LetterSpacing", -2, 10, 1, " px");
+	group("text", "Text", type);
+
+	obs_properties_t *shape = obs_properties_create();
+	addInt(shape, "corner_radius", "CornerRadius", -1, 48, 1, " px");
+	addInt(shape, "shadow", "Shadow", 0, 200, 10, "%");
+	group("shape", "Shape", shape);
+
+	obs_properties_t *camera = obs_properties_create();
+	obs_property_set_long_description(addInt(camera, "max_zoom", "MaxZoom", 0, 500, 10, "%"), text("MaxZoom.Help"));
+	obs_property_set_long_description(addInt(camera, "min_zoom", "MinZoom", 0, 500, 10, "%"), text("MinZoom.Help"));
+	addInt(camera, "focus_padding", "Padding", 0, 400, 4, " px");
+	addList(camera, "idle", "Idle", {"whole", "hold", "tour", "drift"});
+	addInt(camera, "tour_interval", "TourInterval", 2, 60, 1, " s");
+	addList(camera, "easing", "Easing", {"smooth", "sine", "out", "linear"});
+	addList(camera, "out_of_focus", "OutOfFocus", {"fade", "desaturate", "blur"});
+	addInt(camera, "vignette", "Vignette", 0, 100, 5, "%");
+	group("camera", "Camera", camera);
+
+	// The outline of what's in focus: every mode's, then each one's
+	obs_properties_t *glow = obs_properties_create();
+	addList(glow, "glow", "Glow.All", {"theme", "on", "off"}, "Choice");
+	addList(glow, "focus_pulse", "Pulse", {"none", "slow", "fast"});
+	obs_properties_add_bool(glow, "custom_focus_color", text("CustomFocusColor"));
+	obs_properties_add_color(glow, "focus_color", text("FocusColor"));
+	for (const char *mode : kGlowModes) {
+		std::string m = mode, name = text("Glow." + m);
+		addList(glow, ("glow_" + m).c_str(), "Glow." + m, {"theme", "on", "off"}, "Choice");
+		obs_properties_add_color(glow, ("color_glow_" + m).c_str(), (name + text("Glow.Color")).c_str());
+	}
+	group("glow", "Glow", glow);
+
+	// The box saying what's in focus: where, what, and how it looks
+	obs_properties_t *caption = obs_properties_create();
+	addList(caption, "caption_position", "Caption",
 		{"top_left", "top_center", "top_right", "middle_left", "middle_right", "bottom_left", "bottom_center",
 		 "bottom_right"});
-	addInt(look, "caption_margin", "CaptionMargin", 0, 200, 2, " px");
-	obs_property_t *quality = obs_properties_add_list(look, "max_texture", text("Quality"), OBS_COMBO_TYPE_LIST,
-							  OBS_COMBO_FORMAT_INT);
-	for (int size : {2048, 4096, 8192})
-		obs_property_list_add_int(quality, (std::to_string(size) + " px").c_str(), size);
-	obs_property_set_long_description(quality, text("Quality.Help"));
-	obs_properties_add_group(props, "look", text("Look"), OBS_GROUP_NORMAL, look);
+	addInt(caption, "caption_margin", "CaptionMargin", 0, 200, 2, " px");
+	obs_property_set_long_description(obs_properties_add_text(caption, "caption_text", text("CaptionText"),
+								  OBS_TEXT_DEFAULT),
+					  text("CaptionText.Help"));
+	obs_property_set_long_description(obs_properties_add_text(caption, "caption_subtext", text("CaptionSubtext"),
+								  OBS_TEXT_DEFAULT),
+					  text("Template.Help"));
+	addList(caption, "caption_accent", "Accent", {"under", "over", "left", "outline", "fill", "none"});
+	addInt(caption, "caption_accent_size", "AccentSize", 1, 16, 1, " px");
+	addList(caption, "caption_shape", "CaptionShape", {"theme", "pill", "square"});
+	addList(caption, "caption_width", "CaptionWidth", {"fit", "fixed", "full"});
+	addInt(caption, "caption_fixed_width", "CaptionFixedWidth", 200, 1800, 10, " px");
+	addInt(caption, "caption_padding", "CaptionPadding", 0, 80, 2, " px");
+	addInt(caption, "caption_text_size", "TextSize", 50, 200, 5, "%");
+	addColor(caption, "caption_background", "Color.caption_background");
+	addColor(caption, "caption_text", "Color.text");
+	addInt(caption, "caption_opacity", "CaptionOpacity", 0, 100, 5, "%");
+	group("caption", "CaptionGroup", caption);
 
 	obs_properties_t *title = obs_properties_create();
 	addList(title, "title_style", "TitleStyle", {"bar", "floating"});
@@ -1399,7 +2235,47 @@ obs_properties_t *getProperties(void *data)
 	for (const char *field : {"logo", "tournament", "event", "phase", "group"})
 		obs_properties_add_bool(title, ("title_" + std::string(field)).c_str(),
 					text("Title." + std::string(field)));
-	obs_properties_add_group(props, "title", text("Title"), OBS_GROUP_CHECKABLE, title);
+	// What each zone shows, on its two lines
+	for (const char *zone : {"left_top", "left_bottom", "center_top", "center_bottom", "right_top", "right_bottom"})
+		obs_property_set_long_description(obs_properties_add_text(title, ("title_" + std::string(zone)).c_str(),
+									  text("Zone." + std::string(zone)),
+									  OBS_TEXT_DEFAULT),
+						  text("Template.Help"));
+	addInt(title, "title_top_size", "TopSize", 10, 60, 1, " px");
+	addInt(title, "title_bottom_size", "BottomSize", 10, 60, 1, " px");
+	addColor(title, "title_text", "Color.text");
+	addList(title, "title_logo_side", "LogoSide", {"left", "right"});
+	addInt(title, "title_logo_size", "LogoSize", 25, 200, 5, "%");
+	obs_properties_add_path(title, "title_logo_file", text("LogoFile"), OBS_PATH_FILE,
+				"Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp *.svg)", nullptr);
+	addList(title, "title_accent", "Accent", {"under", "over", "left", "outline", "fill", "none"});
+	addInt(title, "title_accent_size", "AccentSize", 1, 16, 1, " px");
+	obs_property_set_long_description(addColor(title, "title_accent", "AccentColor"), text("AccentColor.Help"));
+	group("title", "Title", title, OBS_GROUP_CHECKABLE);
+
+	obs_properties_t *look = obs_properties_create();
+	addList(look, "background", "Background", {"none", "theme", "custom", "image"});
+	obs_properties_add_color_alpha(look, "background_color", text("BackgroundColor"));
+	obs_properties_add_path(look, "background_image", text("BackgroundImage"), OBS_PATH_FILE,
+				"Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)", nullptr);
+	addList(look, "background_fit", "BackgroundFit", {"fill", "fit", "stretch", "tile"});
+	obs_properties_add_bool(look, "standings", text("Standings"));
+	obs_properties_add_bool(look, "byes", text("Byes"));
+	obs_property_t *quality = obs_properties_add_list(look, "max_texture", text("Quality"), OBS_COMBO_TYPE_LIST,
+							  OBS_COMBO_FORMAT_INT);
+	for (int size : {2048, 4096, 8192})
+		obs_property_list_add_int(quality, (std::to_string(size) + " px").c_str(), size);
+	obs_property_set_long_description(quality, text("Quality.Help"));
+	group("look", "Look", look);
+
+	obs_properties_t *motion = obs_properties_create();
+	obs_properties_add_bool(motion, "intro", text("Intro"));
+	addList(motion, "intro_style", "IntroStyle", {"left", "right", "up", "down", "fade"});
+	addList(motion, "intro_order", "IntroOrder", {"rounds", "rows", "focus"});
+	addList(motion, "caption_motion", "CaptionMotion", {"fade", "slide"});
+	addList(motion, "title_motion", "TitleMotion", {"none", "fade", "slide"});
+	addList(motion, "score_flash", "ScoreFlash", {"none", "ring"});
+	group("motion", "Motion", motion);
 
 	obs_property_t *info = obs_properties_add_text(props, "info", text("Info"), OBS_TEXT_INFO);
 	obs_property_text_set_info_word_wrap(info, true);

@@ -230,4 +230,6 @@ TEST(caption_places)
 	CHECK_EQ(captionAt(CaptionPlace::parse("bottom_center"), page, 300, 50, 100)[1], 980.0);
 	CHECK_EQ(captionRoom(CaptionPlace::parse("bottom_center"), 300, 100).bottom, kLabelRoom + 100 - kLabelMargin);
 	CHECK_EQ(captionRoom(CaptionPlace::parse("middle_left"), 300, 100).left, 408.0);
+	// A taller caption, more room
+	CHECK_EQ(captionRoom(CaptionPlace::parse("top_center"), 300, kLabelMargin, 80).top, kLabelRoom + 30);
 }

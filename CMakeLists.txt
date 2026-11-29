@@ -86,6 +86,8 @@ target_sources(
     src/net/hyperdrive-client.hpp
     src/plugin-main.cpp
     src/text.hpp
+    src/ui/bracket-editor.cpp
+    src/ui/bracket-editor.hpp
     src/ui/dock.cpp
     src/ui/dock.hpp
     src/ui/settings-dialog.cpp

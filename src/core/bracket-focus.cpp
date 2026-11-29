@@ -323,13 +323,14 @@ CaptionPlace CaptionPlace::parse(const std::string &value)
 	return place;
 }
 
-Room captionRoom(const CaptionPlace &place, double width, double margin)
+Room captionRoom(const CaptionPlace &place, double width, double margin, double height)
 {
 	Room room;
+	// kLabelRoom is for a caption 50px high
 	if (place.row == 0)
-		room.top = kLabelRoom + margin - kLabelMargin;
+		room.top = kLabelRoom + margin - kLabelMargin + height - 50;
 	else if (place.row == 2)
-		room.bottom = kLabelRoom + margin - kLabelMargin;
+		room.bottom = kLabelRoom + margin - kLabelMargin + height - 50;
 	else if (place.column == 0)
 		room.left = width + margin + 8;
 	else

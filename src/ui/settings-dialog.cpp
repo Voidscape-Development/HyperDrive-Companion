@@ -71,38 +71,6 @@ const char *kCopy = "<rect x='9' y='9' width='12' height='12' rx='2'/><path d='M
 const char *kTrash = "<path d='M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3'/>";
 const char *kPlus = "<path d='M12 5v14M5 12h14'/>";
 
-const char *kStyle = R"(
-#hdSide { background: palette(base); border-right: 1px solid palette(mid); }
-#hdFooter { border-top: 1px solid palette(mid); }
-#hdNav, #hdList { background: transparent; border: none; outline: none; }
-#hdNav::item { padding: 7px 8px; border-radius: 6px; margin: 1px 0; color: palette(window-text); }
-#hdList::item { border-radius: 8px; margin: 1px 0; }
-#hdNav::item:hover, #hdList::item:hover { background: rgba(127, 127, 127, 0.12); }
-#hdNav::item:selected, #hdList::item:selected { background: rgba(62, 123, 250, 0.25); }
-#hdTitle { font-size: 18px; font-weight: 600; }
-#hdMuted, QLabel[dim="true"] { color: palette(placeholder-text); }
-#hdSection { color: palette(placeholder-text); font-size: 10px; font-weight: 700; letter-spacing: 1px; }
-#hdCard { background: palette(base); border: 1px solid palette(mid); border-radius: 10px; }
-#hdCardTitle, #hdRuleTitle { font-weight: 600; }
-#hdRuleName { font-size: 15px; font-weight: 600; }
-#hdBig { min-height: 30px; font-size: 14px; }
-#hdTag { font-size: 10px; font-weight: 700; border-radius: 4px; padding: 2px 6px; }
-#hdTag[kind="when"] { color: #7aa7ff; background: rgba(62, 123, 250, 0.18); }
-#hdTag[kind="if"] { color: #ffb27a; background: rgba(255, 138, 61, 0.18); }
-#hdTag[kind="then"] { color: #6fe3a8; background: rgba(61, 214, 140, 0.18); }
-#hdTag[kind="off"] { color: palette(placeholder-text); background: rgba(127, 127, 127, 0.2); }
-#hdTag[kind="default"] { color: #9fbcff; background: rgba(62, 123, 250, 0.18); }
-#hdStep { background: rgba(127, 127, 127, 0.25); border-radius: 11px; font-weight: 600; }
-#hdChip { border: 1px solid palette(mid); border-radius: 12px; padding: 4px 12px; background: transparent; }
-#hdChip:checked { border-color: #3e7bfa; background: rgba(62, 123, 250, 0.25); }
-#hdChip[off="true"] { color: palette(placeholder-text); }
-#hdPrimary { background: #3e7bfa; color: white; border: 1px solid #3e7bfa; border-radius: 6px; padding: 5px 12px; font-weight: 600; }
-#hdPrimary:hover { background: #5a8ffb; }
-#hdLink { border: none; background: transparent; color: palette(link); padding: 4px 0; }
-#hdSwatch { border: 2px solid transparent; border-radius: 8px; padding: 1px; }
-#hdSwatch:checked { border-color: palette(window-text); }
-)";
-
 QString q(const std::string &s)
 {
 	return QString::fromStdString(s);
@@ -208,13 +176,7 @@ QPushButton *push(const char *key, QWidget *parent, const std::function<void()> 
 	return b;
 }
 
-QLabel *label(const QString &text, const char *name, QWidget *parent)
-{
-	QLabel *l = new QLabel(text, parent);
-	l->setObjectName(QString::fromLatin1(name));
-	l->setWordWrap(true);
-	return l;
-}
+using style::label;
 
 QLabel *tag(const QString &text, const char *kind, QWidget *parent)
 {
@@ -325,11 +287,7 @@ void SettingsDialog::showDialog(Page page)
 SettingsDialog::SettingsDialog(QWidget *parent) : QDialog(parent)
 {
 	setWindowTitle(T("HyperDrive.Settings.Title"));
-	// Muted text: the text color, 60% of the way from the background
-	QColor text = palette().color(QPalette::WindowText), back = palette().color(QPalette::Window);
-	QColor muted((back.red() * 2 + text.red() * 3) / 5, (back.green() * 2 + text.green() * 3) / 5,
-		     (back.blue() * 2 + text.blue() * 3) / 5);
-	setStyleSheet(QString::fromLatin1(kStyle).replace(QStringLiteral("palette(placeholder-text)"), muted.name()));
+	style::apply(this);
 	resize(1180, 740);
 	QVBoxLayout *layout = new QVBoxLayout(this);
 	layout->setContentsMargins(0, 0, 0, 0);

@@ -26,15 +26,71 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QByteArray>
 #include <QColor>
 #include <QIcon>
+#include <QLabel>
 #include <QPainter>
 #include <QPixmap>
 #include <QString>
 #include <QSvgRenderer>
+#include <QWidget>
 
 #include "net/hyperdrive-client.hpp"
 #include "text.hpp"
 
 namespace style {
+
+// The Companion windows' look: the side menu, the cards, the tags and chips
+inline const char *kSheet = R"(
+#hdSide { background: palette(base); border-right: 1px solid palette(mid); }
+#hdFooter { border-top: 1px solid palette(mid); }
+#hdNav, #hdList { background: transparent; border: none; outline: none; }
+#hdNav::item { padding: 7px 8px; border-radius: 6px; margin: 1px 0; color: palette(window-text); }
+#hdList::item { border-radius: 8px; margin: 1px 0; }
+#hdNav::item:hover, #hdList::item:hover { background: rgba(127, 127, 127, 0.12); }
+#hdNav::item:selected, #hdList::item:selected { background: rgba(62, 123, 250, 0.25); }
+#hdTitle { font-size: 18px; font-weight: 600; }
+#hdMuted, QLabel[dim="true"] { color: palette(placeholder-text); }
+#hdSection { color: palette(placeholder-text); font-size: 10px; font-weight: 700; letter-spacing: 1px; }
+#hdCard { background: palette(base); border: 1px solid palette(mid); border-radius: 10px; }
+#hdCardTitle, #hdRuleTitle { font-weight: 600; }
+#hdRuleName { font-size: 15px; font-weight: 600; }
+#hdBig { min-height: 30px; font-size: 14px; }
+#hdTag { font-size: 10px; font-weight: 700; border-radius: 4px; padding: 2px 6px; }
+#hdTag[kind="when"] { color: #7aa7ff; background: rgba(62, 123, 250, 0.18); }
+#hdTag[kind="if"] { color: #ffb27a; background: rgba(255, 138, 61, 0.18); }
+#hdTag[kind="then"] { color: #6fe3a8; background: rgba(61, 214, 140, 0.18); }
+#hdTag[kind="off"] { color: palette(placeholder-text); background: rgba(127, 127, 127, 0.2); }
+#hdTag[kind="default"] { color: #9fbcff; background: rgba(62, 123, 250, 0.18); }
+#hdStep { background: rgba(127, 127, 127, 0.25); border-radius: 11px; font-weight: 600; }
+#hdChip { border: 1px solid palette(mid); border-radius: 12px; padding: 4px 12px; background: transparent; }
+#hdChip:checked { border-color: #3e7bfa; background: rgba(62, 123, 250, 0.25); }
+#hdChip[off="true"] { color: palette(placeholder-text); }
+#hdPrimary { background: #3e7bfa; color: white; border: 1px solid #3e7bfa; border-radius: 6px; padding: 5px 12px; font-weight: 600; }
+#hdPrimary:hover { background: #5a8ffb; }
+#hdLink { border: none; background: transparent; color: palette(link); padding: 4px 0; }
+#hdSwatch { border: 2px solid transparent; border-radius: 8px; padding: 1px; }
+#hdSwatch:checked { border-color: palette(window-text); }
+#hdRow[first="false"] { border-top: 1px solid palette(mid); }
+#hdPreview { border-radius: 8px; }
+)";
+
+/** Gives a window the Companion's look; muted text is the text color, 60% of the way from the background */
+inline void apply(QWidget *window)
+{
+	QColor text = window->palette().color(QPalette::WindowText), back = window->palette().color(QPalette::Window);
+	QColor muted((back.red() * 2 + text.red() * 3) / 5, (back.green() * 2 + text.green() * 3) / 5,
+		     (back.blue() * 2 + text.blue() * 3) / 5);
+	window->setStyleSheet(
+		QString::fromLatin1(kSheet).replace(QStringLiteral("palette(placeholder-text)"), muted.name()));
+}
+
+/** A word-wrapped label, styled by its object name (hdTitle, hdMuted...) */
+inline QLabel *label(const QString &text, const char *name, QWidget *parent)
+{
+	QLabel *l = new QLabel(text, parent);
+	l->setObjectName(QString::fromLatin1(name));
+	l->setWordWrap(true);
+	return l;
+}
 
 /** A rounded color swatch ("" for none) */
 inline QIcon swatch(const QString &color, int size = 16)

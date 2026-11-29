@@ -69,7 +69,7 @@ const char *kFonts[] = {"layout/fonts/Saira/Saira_Condensed-Bold.ttf",
 // Sizes in world pixels, as index.css's
 // The largest image kept, in pixels
 constexpr int kMaxImage = 1024;
-constexpr double kRowH = 40, kRowGap = 2, kScoreW = 52, kFlagW = 26, kFlagH = 26 * 0.7, kIdentifierW = 24;
+constexpr double kRowH = 40, kRowGap = 2, kFlagW = 26, kFlagH = 26 * 0.7, kIdentifierW = 24;
 
 QColor qcolor(uint32_t c)
 {
@@ -192,15 +192,17 @@ QBrush brush(const Fill &fill, const QRectF &r)
 	return g;
 }
 
-QFont font(const Theme &theme, double px, bool bold = true, bool italic = false)
+/** The theme's font, or a family of its own ("": the theme's) */
+QFont font(const Theme &theme, double px, bool bold = true, bool italic = false, const std::string &family = {})
 {
 	QFont f;
-	f.setFamilies(assets ? assets->families(theme.font) : QStringList{qs(theme.font)});
-	f.setPixelSize(std::max(1, static_cast<int>(std::lround(px))));
+	const std::string &name = family.empty() ? theme.font : family;
+	f.setFamilies(assets ? assets->families(name) : QStringList{qs(name)});
+	f.setPixelSize(std::max(1, static_cast<int>(std::lround(px * theme.textScale))));
 	f.setWeight(bold ? QFont::Bold : QFont::Normal);
 	f.setItalic(italic);
 	// body's letter-spacing
-	f.setLetterSpacing(QFont::AbsoluteSpacing, 1);
+	f.setLetterSpacing(QFont::AbsoluteSpacing, theme.style.letterSpacing);
 	f.setHintingPreference(QFont::PreferNoHinting);
 	if (theme.upper)
 		f.setCapitalization(QFont::AllUppercase);
@@ -266,7 +268,7 @@ void drawText(QPainter &p, const Theme &theme, const QRectF &r, const QString &t
 }
 
 /** index.css's --bf-shadow, under a rounded box */
-void shadow(QPainter &p, const QRectF &r, double radius)
+void shadow(QPainter &p, const QRectF &r, double radius, double strength)
 {
 	struct {
 		double dy, blur, alpha;
@@ -277,7 +279,7 @@ void shadow(QPainter &p, const QRectF &r, double radius)
 		int steps = std::max(1, static_cast<int>(std::ceil(l.blur)));
 		for (int i = 0; i < steps; i++) {
 			double by = l.blur * ((i + 0.5) / steps - 0.5);
-			p.setBrush(QColor(0, 0, 0, static_cast<int>(255 * l.alpha / steps)));
+			p.setBrush(QColor(0, 0, 0, std::min(255, static_cast<int>(255 * l.alpha * strength / steps))));
 			p.drawRoundedRect(r.adjusted(-by, -by + l.dy, by, by + l.dy), radius + by, radius + by);
 		}
 	}
@@ -424,10 +426,51 @@ QString scoreText(const json &set, int slot)
 	return started ? qs(text(&score[slot])) : QString();
 }
 
+/** A set's or round name's background: its side's tint, or the theme's */
+uint32_t sideBackground(const Theme &t, const std::string &side)
+{
+	uint32_t tint = side.rfind("winners", 0) == 0  ? t.style.winnersTint
+			: side.rfind("losers", 0) == 0 ? t.style.losersTint
+						       : 0;
+	return tint ? tint : t.background;
+}
+
+/** An avatar's, flag's or sponsor's shape: the theme's corners (radius), square, rounded or a circle */
+QPainterPath iconPath(const Theme &t, const QRectF &r, double radius)
+{
+	QPainterPath path;
+	const std::string &shape = t.style.iconShape;
+	if (shape == "circle")
+		path.addEllipse(r);
+	else
+		path.addRoundedRect(r,
+				    shape == "square"    ? 0
+				    : shape == "rounded" ? r.width() / 4
+							 : radius,
+				    shape == "square"    ? 0
+				    : shape == "rounded" ? r.height() / 4
+							 : radius);
+	return path;
+}
+
+void drawIcon(QPainter &p, const Theme &t, const QRectF &r, const QImage &image, bool cover, double radius,
+	      const QBrush &back = Qt::NoBrush)
+{
+	QPainterPath path = iconPath(t, r, radius);
+	p.save();
+	if (back.style() != Qt::NoBrush)
+		p.fillPath(path, back);
+	p.setClipPath(path, Qt::IntersectClip);
+	drawImage(p, r, image, cover);
+	p.restore();
+}
+
 /** One of a set's two rows: HDBracket.UpdateSet() and index.css */
-void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const QRectF &row, double left)
+void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const QRectF &row, double left,
+		uint32_t background)
 {
 	const Theme &t = scene.theme;
+	const Style &st = t.style;
 	static const json none;
 	const json &seats = at(set, "players");
 	const json &slot = seats.is_array() && seats.size() > static_cast<size_t>(n) ? seats[n] : none;
@@ -441,10 +484,11 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 	// Projected winner: a check, like start.gg, until the set has a score
 	QString scoreLabel = scoreText(set, n);
 	if (scoreLabel.isEmpty() && projected.is_number() && projected.get<int>() == n)
-		scoreLabel = QStringLiteral("\u2713");
+		scoreLabel = QStringLiteral("✓");
 	bool singles = team.is_object() && at(team, "player").is_object() && at(team, "player").size() == 1;
 	const json &player = singles ? at(team, "player").front() : none;
-	double radius = t.radius / 2;
+	double radius = t.radius / 2, icon = kRowH * std::min(1.0, st.iconScale);
+	double flagW = kFlagW * st.iconScale, flagH = kFlagH * st.iconScale, scoreW = st.scoreWidth;
 
 	// .player.projected: not decided yet, projected by seed
 	layer(
@@ -452,7 +496,7 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 		[&](QPainter &q) {
 			// The row is a .container too
 			q.setPen(Qt::NoPen);
-			q.setBrush(qcolor(t.background));
+			q.setBrush(qcolor(background));
 			q.drawRoundedRect(row, radius, radius);
 			QPainterPath clip;
 			clip.addRoundedRect(row, radius, radius);
@@ -462,65 +506,74 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 					       QRectF(row.x() + row.width() * 0.45, row.y(), row.width() * 0.55, kRowH),
 					       team, singles);
 
+			// The score on its side, then the avatars from the left and the flags and sponsor from the right
 			double x = row.x() + left, right = row.right();
+			QRectF score(st.scoreLeft ? x : right - scoreW, row.y(), scoreW, kRowH);
+			(st.scoreLeft ? x : right) += st.scoreLeft ? scoreW : -scoreW;
+			q.fillRect(score, won ? QBrush(qcolor(t.winner)) : brush(t.score, score));
+			drawText(q, t, score, scoreLabel, font(t, 28 * st.scoreScale, true, false, st.scoreFont),
+				 qcolor(won ? t.onWinner : t.scoreText), Qt::AlignHCenter);
 			for (const char *key : {"avatar", "online_avatar"}) {
 				std::string path = str(player, key);
 				if (!t.avatar || path.empty())
 					continue;
-				QRectF icon(x, row.y(), kRowH, kRowH);
-				q.fillRect(icon, QColor(0x3f, 0x3f, 0x46));
-				drawImage(q, icon, image(path), true);
-				x += kRowH;
+				QRectF r(x, row.center().y() - icon / 2, icon, icon);
+				drawIcon(q, t, r, image(path), true, 0, QColor(0x3f, 0x3f, 0x46));
+				x += icon;
 			}
-
-			// The score, then the flags and the sponsor, from the right
-			QRectF score(right - kScoreW, row.y(), kScoreW, kRowH);
-			q.fillRect(score, won ? QBrush(qcolor(t.winner)) : brush(t.score, score));
-			drawText(q, t, score, scoreLabel, font(t, 28), qcolor(won ? t.onWinner : t.scoreText),
-				 Qt::AlignHCenter);
 			std::vector<std::string> flags;
 			if (t.countryFlag)
 				flags.push_back(str(player, "country.asset"));
 			if (t.stateFlag)
 				flags.push_back(str(player, "state.asset"));
-			double fx = score.left() - 4;
+			double fx = right - 4;
 			for (size_t i = flags.size(); i-- > 0;) {
 				if (flags[i].empty()) {
 					fx -= i ? 3 : 0;
 					continue;
 				}
-				fx -= kFlagW;
-				drawImage(q, QRectF(fx, row.center().y() - kFlagH / 2, kFlagW, kFlagH), image(flags[i]),
-					  true, 3);
+				fx -= flagW;
+				drawIcon(q, t, QRectF(fx, row.center().y() - flagH / 2, flagW, flagH), image(flags[i]),
+					 true, 3);
 				fx -= i ? 3 : 0;
 			}
-			fx -= 4 + kFlagW;
+			fx -= 4 + flagW;
 			if (std::string sponsor = str(player, "sponsor_logo"); !sponsor.empty()) {
-				QRectF icon(fx, row.center().y() - kFlagW / 2, kFlagW, kFlagW);
-				QPainterPath round;
-				round.addRoundedRect(icon, t.radius, t.radius);
-				q.fillPath(round, brush(t.sponsor, icon));
-				drawImage(q, icon, image(sponsor), false, t.radius);
+				QRectF r(fx, row.center().y() - flagW / 2, flagW, flagW);
+				drawIcon(q, t, r, image(sponsor), false, t.radius, brush(t.sponsor, r));
 			}
 
+			// The seed: plain, #1 or in a badge, before the name or after it
 			std::string seed = str(slot, "seed");
 			if (t.seed && !team.is_null() && !seed.empty() && seed != "0") {
+				QString text = (st.seedStyle == "hash" ? QStringLiteral("#") : QString()) + qs(seed);
 				QFont f = font(t, 18);
-				double w = std::max(kRowH * 0.9, QFontMetricsF(f).horizontalAdvance(qs(seed)));
+				double w = std::max(kRowH * 0.9, QFontMetricsF(f).horizontalAdvance(text) +
+									 (st.seedStyle == "plain" ? 0 : 12));
+				QRectF r(st.seedRight ? fx - w : x, row.y(), w, kRowH);
 				QColor c = qcolor(t.text);
-				c.setAlphaF(c.alphaF() * 0.7);
-				drawText(q, t, QRectF(x, row.y(), w, kRowH), qs(seed), f, c, Qt::AlignHCenter);
-				x += w;
+				if (st.seedStyle == "badge") {
+					QRectF badge = r.adjusted(4, 9, -4, -9);
+					q.setBrush(brush(t.score, badge));
+					q.drawRoundedRect(badge, badge.height() / 2, badge.height() / 2);
+					c = qcolor(t.scoreText);
+				} else {
+					c.setAlphaF(c.alphaF() * 0.7f);
+				}
+				drawText(q, t, r, text, f, c, Qt::AlignHCenter);
+				(st.seedRight ? fx : x) += st.seedRight ? -w : w;
 			}
 
 			// The name: the player with their sponsor, the team, or where they come from
 			QRectF name(x, row.y(), std::max(0.0, fx - x), kRowH);
 			std::vector<Run> runs;
-			QFont f = font(t, 24);
+			QFont f = font(t, 24, st.nameBold, lost && st.loserMark == "italic", st.nameFont);
+			QColor nameColor = qcolor(won && st.winnerMark == "color" ? t.winner : t.text);
 			if (singles && !str(player, "name").empty()) {
-				if (!str(player, "team").empty())
-					runs.push_back({qs(str(player, "team")), f, qcolor(t.accent)});
-				runs.push_back({qs(str(player, "name")), f, qcolor(t.text)});
+				if (!str(player, "team").empty() && st.sponsorTag != "hidden")
+					runs.push_back({qs(str(player, "team") + st.separator), f,
+							qcolor(st.sponsorTag == "text" ? t.text : t.accent)});
+				runs.push_back({qs(str(player, "name")), f, nameColor});
 			} else if (!team.is_null()) {
 				std::string teamName = str(team, "name");
 				if (teamName.empty())
@@ -528,29 +581,57 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 						if (!str(member, "name").empty())
 							teamName +=
 								(teamName.empty() ? "" : " / ") + str(member, "name");
-				runs.push_back({qs(teamName), f, qcolor(t.text)});
+				runs.push_back({qs(teamName), f, nameColor});
 			} else if (t.pending && truthy(get(slot, "pending")) && !str(slot, "source").empty()) {
 				QColor c = qcolor(t.text);
-				c.setAlphaF(c.alphaF() * 0.6);
-				runs.push_back({qs(str(slot, "source")), font(t, 24, false, true), c});
+				c.setAlphaF(c.alphaF() * 0.6f);
+				runs.push_back({qs(str(slot, "source")), font(t, 24, false, true, st.nameFont), c});
 			}
-			drawRuns(q, t, name.adjusted(10, 0, -10, 0), runs);
+			if (won && st.winnerMark == "check" && !runs.empty())
+				runs.push_back({QStringLiteral(" ✓"), f, qcolor(t.winner)});
+			QRectF text = name.adjusted(10, 0, -10, 0);
+			// Too long: cut, not squeezed
+			if (st.ellipsis && !runs.empty() && widthOf(runs) > text.width()) {
+				Run &last = runs.back();
+				double others = widthOf(runs) - widthOf({last});
+				last.text = QFontMetricsF(last.font).elidedText(last.text, Qt::ElideRight,
+										std::max(0.0, text.width() - others));
+			}
+			drawRuns(q, t, text, runs);
+			if (lost && st.loserMark == "strike" && !runs.empty()) {
+				QColor c = qcolor(t.text);
+				c.setAlphaF(c.alphaF() * 0.8f);
+				q.setPen(QPen(c, 2));
+				double w = std::min(widthOf(runs), text.width());
+				q.drawLine(QPointF(text.x(), row.center().y() + 1),
+					   QPointF(text.x() + w, row.center().y() + 1));
+				q.setPen(Qt::NoPen);
+			}
+			if (won && st.winnerMark == "bar")
+				q.fillRect(QRectF(row.x() + left, row.y(), 5, kRowH), qcolor(t.winner));
 			// The player whose run is in focus
 			if (!scene.focusPlayer.empty() && id == scene.focusPlayer)
 				q.fillRect(QRectF(name.x(), row.y(), 6, kRowH), qcolor(scene.focusColor));
 		},
 		[&](QImage &image) {
 			if (lost && t.dimLosers)
-				brightness(image, 0.6);
+				brightness(image, 1 - st.loserFade);
 		});
 }
 
-/** A rounded box filled with the background (the source draws its shadow) */
-void card(QPainter &p, const Theme &t, const QRectF &r)
+/** A box's accent, inside it (clipped to it): filling it is the caller's */
+void drawAccent(QPainter &p, const QRectF &r, double radius, Accent accent, double size, const QColor &color)
 {
-	p.setPen(Qt::NoPen);
-	p.setBrush(qcolor(t.background));
-	p.drawRoundedRect(r, t.radius / 2, t.radius / 2);
+	if (accent == Accent::Under || accent == Accent::Over)
+		p.fillRect(QRectF(r.x(), accent == Accent::Under ? r.bottom() - size : r.y(), r.width(), size), color);
+	else if (accent == Accent::Left)
+		p.fillRect(QRectF(r.x(), r.y(), size, r.height()), color);
+	else if (accent == Accent::Outline) {
+		p.setPen(QPen(color, size));
+		p.setBrush(Qt::NoBrush);
+		double in = size / 2, rr = std::max(0.0, radius - in);
+		p.drawRoundedRect(r.adjusted(in, in, -in, -in), rr, rr);
+	}
 }
 
 } // namespace
@@ -692,21 +773,40 @@ Sprite paintSet(const Scene &scene, const std::string &id, const Box &box, doubl
 {
 	const json &set = at(at(scene.bracket, "sets"), id);
 	const Theme &t = scene.theme;
+	uint32_t background = sideBackground(t, str(set, "side"));
+	// Being played: started, not decided
+	bool started = false;
+	for (const json &score : at(set, "score"))
+		started = started || number(&score) > 0;
+	bool live = t.style.live != "none" && started && !truthy(get(set, "completed")) &&
+		    !at(set, "winner").is_number();
 	return paint(grow(box, 8), scale, [&](QPainter &p) {
 		QRectF r = rectOf(box);
-		card(p, t, r);
+		p.setPen(Qt::NoPen);
+		p.setBrush(qcolor(background));
+		p.drawRoundedRect(r, t.radius / 2, t.radius / 2);
 		QPainterPath clip;
 		clip.addRoundedRect(r, t.radius / 2, t.radius / 2);
 		p.setClipPath(clip);
 		double left = t.identifier ? kIdentifierW : 0;
 		for (int n = 0; n < 2; n++)
 			drawPlayer(p, scene, set, n, QRectF(r.x(), r.y() + n * (kRowH + kRowGap), r.width(), kRowH),
-				   left);
+				   left, background);
 		if (t.identifier) {
 			QRectF identifier(r.x(), r.y(), kIdentifierW, r.height());
 			p.fillRect(identifier, brush(t.score, identifier));
 			drawText(p, t, identifier, qs(str(set, "identifier")), font(t, 16), qcolor(t.scoreText),
 				 Qt::AlignHCenter);
+		}
+		const QColor red(0xe5, 0x48, 0x4d);
+		if (live && t.style.live == "edge")
+			p.fillRect(QRectF(r.x(), r.y(), 5, r.height()), red);
+		// Inside the set's corner: a focus outline goes around the set, never over it
+		if (live && t.style.live == "dot") {
+			p.setPen(QPen(Qt::white, 1.5));
+			p.setBrush(red);
+			double in = std::max(9.0, t.radius / 2 * (1 - std::sqrt(0.5)) + 8);
+			p.drawEllipse(QPointF(r.right() - in, r.y() + in), 5, 5);
 		}
 	});
 }
@@ -714,6 +814,7 @@ Sprite paintSet(const Scene &scene, const std::string &id, const Box &box, doubl
 Sprite paintHeader(const Scene &scene, const std::string &key, const Box &box, double scale)
 {
 	const Theme &t = scene.theme;
+	const Style &st = t.style;
 	QString name;
 	for (const json &columns : at(scene.bracket, "sides"))
 		for (const json &column : columns)
@@ -723,8 +824,12 @@ Sprite paintHeader(const Scene &scene, const std::string &key, const Box &box, d
 		if (!t.roundNames)
 			return;
 		QRectF r = rectOf(box);
-		card(p, t, r);
-		drawText(p, t, r.adjusted(12, 2, -12, -2), name, font(t, 26), qcolor(t.text), Qt::AlignHCenter);
+		double radius = st.roundRadius >= 0 ? st.roundRadius : t.radius / 2;
+		p.setPen(Qt::NoPen);
+		p.setBrush(qcolor(st.roundBackground ? st.roundBackground : sideBackground(t, key)));
+		p.drawRoundedRect(r, radius, radius);
+		drawText(p, t, r.adjusted(12, 2, -12, -2), name, font(t, 26 * st.roundScale, true, false, st.roundFont),
+			 qcolor(st.roundText ? st.roundText : t.text), Qt::AlignHCenter);
 	});
 }
 
@@ -756,37 +861,60 @@ Sprite paintStandings(const Scene &scene, const Box &box, double scale)
 	for (const json &row : rows)
 		draws = draws || number(get(row, "draws")) > 0;
 
-	// The columns: rank, name, then the record, points, game difference and Buchholz
+	// The columns, in the order asked for: rank, name, the record, points, game difference and Buchholz
 	QFont cell = font(t, 34), head = font(t, 34 * 0.8);
 	head.setCapitalization(QFont::AllUppercase);
-	std::vector<std::pair<QString, std::function<QString(const json &)>>> columns;
-	columns.push_back({QStringLiteral("#"), [](const json &r) {
-				   return qs(str(r, "rank"));
-			   }});
-	columns.push_back({QStringLiteral("Player"), {}});
-	columns.push_back({draws ? QStringLiteral("W-L-D") : QStringLiteral("W-L"), [](const json &r) {
-				   QString s = qs(str(r, "wins")) + "-" + qs(str(r, "losses"));
-				   return number(get(r, "draws")) > 0 ? s + "-" + qs(str(r, "draws")) : s;
-			   }});
-	if (t.points)
-		columns.push_back({QStringLiteral("Pts"), [](const json &r) {
-					   return qs(str(r, "points"));
-				   }});
-	if (t.gameDiff)
-		columns.push_back({QStringLiteral("+/-"), [](const json &r) {
-					   double d = number(get(r, "gameDiff"));
-					   return (d > 0 ? "+" : "") + qs(str(r, "gameDiff"));
-				   }});
-	if (swiss && t.buchholz)
-		columns.push_back({QStringLiteral("Bh"), [](const json &r) {
-					   return qs(str(r, "buchholz"));
-				   }});
+	struct Column {
+		std::string key;
+		QString title;
+		std::function<QString(const json &)> value;
+	};
+	std::vector<Column> all = {{"rank", QStringLiteral("#"),
+				    [](const json &r) {
+					    return qs(str(r, "rank"));
+				    }},
+				   {"name", QStringLiteral("Player"), {}},
+				   {"record", draws ? QStringLiteral("W-L-D") : QStringLiteral("W-L"),
+				    [](const json &r) {
+					    QString s = qs(str(r, "wins")) + "-" + qs(str(r, "losses"));
+					    return number(get(r, "draws")) > 0 ? s + "-" + qs(str(r, "draws")) : s;
+				    }},
+				   {"points", QStringLiteral("Pts"),
+				    [](const json &r) {
+					    return qs(str(r, "points"));
+				    }},
+				   {"diff", QStringLiteral("+/-"),
+				    [](const json &r) {
+					    double d = number(get(r, "gameDiff"));
+					    return (d > 0 ? "+" : "") + qs(str(r, "gameDiff"));
+				    }},
+				   {"buchholz", QStringLiteral("Bh"), [](const json &r) {
+					    return qs(str(r, "buchholz"));
+				    }}};
+	std::vector<Column> columns;
+	for (const QString &part : qs(t.style.columns).split(',')) {
+		std::string key = part.trimmed().toStdString();
+		bool shown = (key != "points" || t.points) && (key != "diff" || t.gameDiff) &&
+			     (key != "buchholz" || (swiss && t.buchholz));
+		for (const Column &c : all)
+			if (c.key == key && shown &&
+			    std::none_of(columns.begin(), columns.end(), [&](const Column &o) { return o.key == key; }))
+				columns.push_back(c);
+	}
+	if (std::none_of(columns.begin(), columns.end(), [](const Column &c) { return c.key == "name"; }))
+		columns.insert(columns.begin(), all[1]);
+	uint32_t topColor = t.style.topColor ? t.style.topColor : t.winner;
+	uint32_t onTop = t.style.topColor ? textOn(topColor) : t.onWinner;
 
 	// Table cells have the font's own line height
 	double rowH = QFontMetricsF(cell).height() + 12, headH = QFontMetricsF(head).height() + 4;
 	std::vector<double> widths;
 	double fixed = 0;
-	for (const auto &[title, value] : columns) {
+	size_t nameAt = 0;
+	for (size_t c = 0; c < columns.size(); c++)
+		if (columns[c].key == "name")
+			nameAt = c;
+	for (const auto &[key, title, value] : columns) {
 		double w = QFontMetricsF(head).horizontalAdvance(title) + 16;
 		if (value) {
 			for (const json &row : rows)
@@ -796,7 +924,7 @@ Sprite paintStandings(const Scene &scene, const Box &box, double scale)
 		widths.push_back(value ? w : 0);
 		fixed += value ? w : 0;
 	}
-	widths[1] = std::max(120.0, box.w - fixed);
+	widths[nameAt] = std::max(120.0, box.w - fixed);
 	double height = 4 + headH + rows.size() * (rowH + 4);
 	Box area{box.x, box.y, box.w, height};
 
@@ -805,31 +933,35 @@ Sprite paintStandings(const Scene &scene, const Box &box, double scale)
 		QColor faded = qcolor(t.text);
 		faded.setAlphaF(faded.alphaF() * 0.8);
 		for (size_t c = 0; c < columns.size(); c++) {
-			drawText(p, t, QRectF(x + 8, y, widths[c] - 16, headH), columns[c].first, head, faded,
-				 c == 1 ? Qt::AlignLeft : Qt::AlignHCenter);
+			drawText(p, t, QRectF(x + 8, y, widths[c] - 16, headH), columns[c].title, head, faded,
+				 c == nameAt ? Qt::AlignLeft : Qt::AlignHCenter);
 			x += widths[c];
 		}
 		y += headH + 4;
 		double r = t.radius / 2;
+		size_t index = 0;
 		for (const json &row : rows) {
 			bool top = t.highlightTop > 0 && number(get(row, "rank")) <= t.highlightTop;
 			QPainterPath shape;
 			shape.addRoundedRect(QRectF(box.x, y, box.w, rowH), r, r);
-			shadow(p, QRectF(box.x, y, box.w, rowH), r);
+			shadow(p, QRectF(box.x, y, box.w, rowH), r, t.shadow);
 			p.fillPath(shape, qcolor(t.chip));
+			// Every other row a little lighter
+			if (t.style.zebra && index++ % 2 == 1)
+				p.fillPath(shape, QColor(255, 255, 255, 14));
 			x = box.x;
 			for (size_t c = 0; c < columns.size(); c++) {
 				QRectF cellRect(x, y, widths[c], rowH);
-				if (c == 0) {
+				if (columns[c].key == "rank") {
 					p.save();
 					p.setClipPath(shape);
-					p.fillRect(cellRect, top ? QBrush(qcolor(t.winner)) : brush(t.score, cellRect));
+					p.fillRect(cellRect, top ? QBrush(qcolor(topColor)) : brush(t.score, cellRect));
 					p.restore();
-					drawText(p, t, cellRect, columns[c].second(row), cell,
-						 qcolor(top ? t.onWinner : t.scoreText), Qt::AlignHCenter);
-				} else if (c == 1) {
+					drawText(p, t, cellRect, columns[c].value(row), cell,
+						 qcolor(top ? onTop : t.scoreText), Qt::AlignHCenter);
+				} else if (c == nameAt) {
 					if (top)
-						p.fillRect(QRectF(x, y, 4, rowH), qcolor(t.winner));
+						p.fillRect(QRectF(x, y, 4, rowH), qcolor(topColor));
 					double nx = x + 10;
 					std::string playerId = str(row, "playerId");
 					const json &team = at(scene.players, playerId);
@@ -857,7 +989,7 @@ Sprite paintStandings(const Scene &scene, const Box &box, double scale)
 					drawText(p, t, QRectF(nx, y, x + widths[c] - nx - 10, rowH), qs(name), cell,
 						 qcolor(t.chipText));
 				} else {
-					drawText(p, t, cellRect, columns[c].second(row), cell, qcolor(t.chipText),
+					drawText(p, t, cellRect, columns[c].value(row), cell, qcolor(t.chipText),
 						 Qt::AlignHCenter);
 				}
 				x += widths[c];
@@ -869,49 +1001,101 @@ Sprite paintStandings(const Scene &scene, const Box &box, double scale)
 	return sprite;
 }
 
-Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t outline)
+/** A line's path: square elbows, rounded ones, or straight from its start to its end */
+QPainterPath linePath(const Line &line, const std::string &shape)
 {
+	const auto &points = line.points;
+	auto at = [&points](size_t i) {
+		return QPointF(points[i][0], points[i][1]);
+	};
+	QPainterPath path(at(0));
+	if (shape == "diagonal" && points.size() > 2) {
+		path.lineTo(at(points.size() - 1));
+		return path;
+	}
+	for (size_t i = 1; i < points.size(); i++) {
+		if (shape != "rounded" || i + 1 == points.size()) {
+			path.lineTo(at(i));
+			continue;
+		}
+		QPointF in = at(i - 1) - at(i), out = at(i + 1) - at(i);
+		double a = std::hypot(in.x(), in.y()), b = std::hypot(out.x(), out.y());
+		double r = std::min({12.0, a / 2, b / 2});
+		if (a <= 0 || b <= 0) {
+			path.lineTo(at(i));
+			continue;
+		}
+		path.lineTo(at(i) + in * (r / a));
+		path.quadTo(at(i), at(i) + out * (r / b));
+	}
+	return path;
+}
+
+Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t outline, uint32_t color, bool dashed)
+{
+	const Style &st = theme.style;
 	// Its label: a chip as wide as its text (bounds() guesses), as a round name's
 	QFont f = font(theme, 20);
 	double labelW = outline || line.label.empty() ? 0 : widthOf({{qs(line.label), f, {}}}) + 24;
 	auto [lx, ly] = line.labelAt();
 	QRectF chip(lx, ly - 15, labelW, 30);
-	Box area = grow(line.bounds(), 12);
+	double width = theme.lineWidth;
+	Box area = grow(line.bounds(), std::max(12.0, width + 6));
 	if (labelW > 0)
 		area = unite(area, {lx - 6, ly - 21, labelW + 12, 44});
 	return paint(area, scale, [&](QPainter &p) {
-		QPainterPath path(QPointF(line.points[0][0], line.points[0][1]));
-		for (size_t i = 1; i < line.points.size(); i++)
-			path.lineTo(line.points[i][0], line.points[i][1]);
+		// The arrow's head, as big as the line is thick: whole even when the line is dashed
+		QPainterPath path = linePath(line, st.lineShape), head;
 		if (line.arrow) {
 			const auto &[x, y] = line.points.back();
-			path.moveTo(x - 10, y - 8);
-			path.lineTo(x, y);
-			path.lineTo(x - 10, y + 8);
+			double k = std::max(1.0, width / 5);
+			head.moveTo(x - 10 * k, y - 8 * k);
+			head.lineTo(x, y);
+			head.lineTo(x - 10 * k, y + 8 * k);
 		}
+		QPainterPath whole = path;
+		whole.addPath(head);
 		p.setBrush(Qt::NoBrush);
 		if (outline) {
-			p.setPen(QPen(qcolor(outline), 6, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
-			p.drawPath(path);
+			p.setPen(QPen(qcolor(outline), width + 1, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+			p.drawPath(whole);
 			return;
 		}
-		p.setPen(QPen(QColor(0, 0, 0, 38), 9, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
-		p.drawPath(path.translated(0, 2));
-		p.setPen(QPen(qcolor(theme.lines), 5, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+		p.setPen(QPen(QColor(0, 0, 0, std::min(255, static_cast<int>(38 * theme.shadow))), width + 4,
+			      Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+		p.drawPath(whole.translated(0, 2));
+		QPen pen(qcolor(color ? color : theme.lines), width, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin);
+		p.setPen(pen);
+		p.drawPath(head);
+		if (dashed)
+			pen.setDashPattern({2, 1.5});
+		p.setPen(pen);
 		p.drawPath(path);
 		if (labelW <= 0)
 			return;
-		shadow(p, chip, theme.radius / 2);
+		double radius = st.labelShape == "pill" ? 15 : st.labelShape == "square" ? 0 : theme.radius / 2;
+		shadow(p, chip, radius, theme.shadow);
 		p.setPen(Qt::NoPen);
-		p.setBrush(qcolor(theme.background));
-		p.drawRoundedRect(chip, theme.radius / 2, theme.radius / 2);
-		drawText(p, theme, chip.adjusted(12, 0, -12, 0), qs(line.label), f, qcolor(theme.text));
+		p.setBrush(qcolor(st.labelBackground ? st.labelBackground : theme.background));
+		p.drawRoundedRect(chip, radius, radius);
+		drawText(p, theme, chip.adjusted(12, 0, -12, 0), qs(line.label), f,
+			 qcolor(st.labelText ? st.labelText : theme.text));
 	});
+}
+
+Accent parseAccent(const std::string &value)
+{
+	return value == "over"      ? Accent::Over
+	       : value == "left"    ? Accent::Left
+	       : value == "outline" ? Accent::Outline
+	       : value == "fill"    ? Accent::Fill
+	       : value == "none"    ? Accent::None
+				    : Accent::Under;
 }
 
 Sprite paintBar(const Box &box, const Theme &theme, uint32_t color, double scale)
 {
-	double radius = theme.radius / 2;
+	double radius = theme.style.roundRadius >= 0 ? theme.style.roundRadius : theme.radius / 2;
 	return paint(grow(box, 2), scale, [&](QPainter &p) {
 		if (!theme.roundNames)
 			return;
@@ -919,71 +1103,110 @@ Sprite paintBar(const Box &box, const Theme &theme, uint32_t color, double scale
 		QPainterPath clip;
 		clip.addRoundedRect(r, radius, radius);
 		p.setClipPath(clip);
-		p.fillRect(QRectF(r.x(), r.bottom() - 4, r.width(), 4), qcolor(color));
+		Accent accent = parseAccent(theme.roundAccent);
+		// Over the name: filled, it's tinted
+		if (accent == Accent::Fill) {
+			QColor tint = qcolor(color);
+			tint.setAlphaF(0.35f);
+			p.fillRect(r, tint);
+		}
+		drawAccent(p, r, radius, accent, theme.roundAccentSize, qcolor(color));
 	});
 }
 
-Sprite paintTitle(const json &info, const Theme &t, double width, double scale, const TitleStyle &style)
+Sprite paintTitle(const json &zones, const Theme &t, double width, double scale, const TitleStyle &style)
 {
-	auto textWidth = [&](const char *key, double size) {
-		return str(info, key).empty() ? 0.0 : widthOf({{qs(str(info, key)), font(t, size), {}}});
+	static const char *kZones[] = {"left", "center", "right"};
+	auto line = [&](const char *zone, bool top) {
+		return qs(str(zones, std::string(zone) + (top ? "_top" : "_bottom")));
 	};
-	double logoW = style.logo ? 120 : 0, w = width - 48;
-	// The columns: as wide as their text, or the logo (120px) and two columns
-	// (100% wide, 16px padding) shrunk to fit, in proportion to their widths,
-	// as flex items are
-	double col1 = std::max(textWidth("tournament", 24), textWidth("event", 20)),
-	       col2 = std::max(textWidth("phase", 20), textWidth("group", 20));
+	auto textWidth = [&](const QString &text, double size) {
+		return text.isEmpty() ? 0.0 : widthOf({{text, font(t, size), {}}});
+	};
+	double logoW = style.logo ? 120 * style.logoScale : 0, w = width - 48, cols[3];
+	for (int i = 0; i < 3; i++)
+		cols[i] = std::max(textWidth(line(kZones[i], true), style.topSize),
+				   textWidth(line(kZones[i], false), style.bottomSize));
 	if (style.fit) {
-		col1 = col1 > 0 ? col1 + 32 : 0;
-		col2 = col2 > 0 ? col2 + 32 : 0;
-		w = std::min(w, 16 + logoW + col1 + col2 + 16);
+		for (double &c : cols)
+			c = c > 0 ? c + 32 : 0;
+		w = std::min(w, 16 + logoW + cols[0] + cols[1] + cols[2] + 16);
 	} else {
-		double shrink = (w + 80 + logoW) / (logoW + 2 * w);
-		logoW -= logoW * shrink;
-		col1 = col2 = w - w * shrink + 32;
+		// The logo shrinks as a flex item beside two columns as wide as the bar
+		logoW -= logoW * (w + 80 + logoW) / (logoW + 2 * w);
 	}
 	double x = !style.fit || style.align == 0 ? 24 : style.align == 2 ? width - 24 - w : (width - w) / 2;
 	QRectF bar(x, 16, w, kTitleHeight - 32);
 	return paint({x, 0, w, kTitleHeight}, scale, [&](QPainter &p) {
 		QColor background = qcolor(t.background);
 		background.setAlphaF(background.alphaF() * style.opacity);
+		double radius = t.radius / 2;
 		p.setPen(Qt::NoPen);
 		p.setBrush(background);
-		p.drawRoundedRect(bar, t.radius / 2, t.radius / 2);
+		p.drawRoundedRect(bar, radius, radius);
 		QPainterPath clip;
-		clip.addRoundedRect(bar, t.radius / 2, t.radius / 2);
+		clip.addRoundedRect(bar, radius, radius);
 		p.setClipPath(clip);
-		QRectF logo(bar.x() + 16, bar.center().y() - 60, logoW, 120);
+		QColor accent = qcolor(style.accentColor), text = qcolor(style.text ? style.text : t.text);
+		if (style.accent == Accent::Fill) {
+			p.fillRect(bar, accent);
+			if (!style.text)
+				text = qcolor(textOn(style.accentColor));
+		}
+		drawAccent(p, bar, radius, style.accent, style.accentSize, accent);
+		double h = std::min(120 * style.logoScale, bar.height());
+		QRectF logo(style.logoRight ? bar.right() - 16 - logoW : bar.x() + 16, bar.center().y() - h / 2, logoW,
+			    h);
 		if (style.logo)
-			drawImage(p, logo, image("layout/logo.png"), false, t.radius);
-		// Lines as high as their text (Saira's line height), empty ones none
-		auto column = [&](double x, double colW, const char *a, double aSize, const char *b,
-				  Qt::Alignment align) {
-			double ha = str(info, a).empty() ? 0 : aSize, hb = str(info, b).empty() ? 0 : 20;
-			QRectF r(x + 16, bar.center().y() - (ha + hb) / 2, colW - 32, ha);
-			drawText(p, t, r, qs(str(info, a)), font(t, aSize), qcolor(t.text), align);
-			drawText(p, t, QRectF(r.x(), r.bottom(), r.width(), hb), qs(str(info, b)), font(t, 20),
-				 qcolor(t.text), align);
-		};
-		column(logo.right(), col1, "tournament", 24, "event", Qt::AlignLeft);
-		column(logo.right() + col1, col2, "phase", 20, "group", style.fit ? Qt::AlignLeft : Qt::AlignRight);
+			drawImage(p, logo, style.logoImage.isNull() ? image("layout/logo.png") : style.logoImage, false,
+				  t.radius);
+		// The text beside the logo: the zones side by side as wide as their text when it fits,
+		// else each across all of it (left, centered, right)
+		QRectF area = bar.adjusted(style.logoRight ? 0 : 16 + logoW, 0, style.logoRight ? -16 - logoW : 0, 0);
+		double left = area.x();
+		for (int i = 0; i < 3; i++) {
+			QString top = line(kZones[i], true), bottom = line(kZones[i], false);
+			double ha = top.isEmpty() ? 0 : style.topSize, hb = bottom.isEmpty() ? 0 : style.bottomSize;
+			QRectF r = style.fit ? QRectF(left + 16, 0, cols[i] - 32, 0) : area.adjusted(16, 0, -16, 0);
+			r.setTop(bar.center().y() - (ha + hb) / 2);
+			r.setHeight(ha);
+			Qt::Alignment align = style.fit || i == 0 ? Qt::AlignLeft
+					      : i == 1            ? Qt::AlignHCenter
+								  : Qt::AlignRight;
+			drawText(p, t, r, top, font(t, style.topSize), text, align);
+			drawText(p, t, QRectF(r.x(), r.bottom(), r.width(), hb), bottom, font(t, style.bottomSize),
+				 text, align);
+			left += cols[i];
+		}
 	});
 }
 
-Sprite paintLabel(const std::string &label, const Theme &t, uint32_t color, double scale)
+Sprite paintLabel(const std::string &label, const Theme &t, uint32_t color, double scale, const CaptionStyle &style)
 {
-	QFont f = font(t, 30);
-	QFontMetricsF m(f);
-	double w = std::max(200.0, std::min(m.horizontalAdvance(qs(label)), 1600.0) + 56), h = 30 + 20;
+	QFont f = font(t, 30 * style.textScale), small = font(t, 20 * style.textScale, false);
+	QString sub = qs(style.subtitle);
+	double lineH = 30 * style.textScale, subH = sub.isEmpty() ? 0 : 22 * style.textScale + 2;
+	double textW = std::max(QFontMetricsF(f).horizontalAdvance(qs(label)),
+				sub.isEmpty() ? 0.0 : QFontMetricsF(small).horizontalAdvance(sub));
+	double left = style.accent == Accent::Left ? style.accentSize : 0;
+	double w = style.width > 0 ? style.width : std::max(200.0, std::min(textW, 1600.0) + 2 * style.padding + left);
+	double h = lineH + subH + 20, radius = style.radius < 0 ? t.radius / 2 : std::min(style.radius, h / 2);
 	return paint({-w / 2, -h, w, h}, scale, [&](QPainter &p) {
 		QRectF r(-w / 2, -h, w, h);
 		QPainterPath shape;
-		shape.addRoundedRect(r, t.radius / 2, t.radius / 2);
-		p.fillPath(shape, qcolor(t.background));
+		shape.addRoundedRect(r, radius, radius);
+		bool fill = style.accent == Accent::Fill;
+		QColor back = qcolor(fill ? color : style.background ? style.background : t.background);
+		back.setAlphaF(back.alphaF() * style.opacity);
+		p.fillPath(shape, back);
 		p.setClipPath(shape);
-		p.fillRect(QRectF(r.x(), r.bottom() - 4, w, 4), qcolor(color));
-		drawText(p, t, r.adjusted(28, 8, -28, -12), qs(label), f, qcolor(t.text), Qt::AlignHCenter);
+		drawAccent(p, r, radius, style.accent, style.accentSize, qcolor(color));
+		QColor text = qcolor(style.text ? style.text : fill ? textOn(color) : t.text);
+		QRectF body = r.adjusted(style.padding + left, 8, -style.padding, -12);
+		drawText(p, t, QRectF(body.x(), body.y(), body.width(), lineH), qs(label), f, text, Qt::AlignHCenter);
+		if (!sub.isEmpty())
+			drawText(p, t, QRectF(body.x(), body.y() + lineH + 2, body.width(), subH - 2), sub, small, text,
+				 Qt::AlignHCenter);
 	});
 }
 
