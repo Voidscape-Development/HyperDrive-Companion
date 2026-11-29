@@ -187,7 +187,8 @@ constexpr const char *kEffect = R"(
 uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform float4 color;
-// 0: a picture; 1: a focus ring and its glow; 2: a card's shadow; 3: the page's dark edges
+// 0: a picture; 1: a focus ring and its glow; 2: a card's shadow; 3: the page's dark edges;
+// 4: a picture out of focus, grayed and blurred
 uniform float mode;
 // A picture out of focus: how gray (0 to 1), and blurred (a texel step, 0: not)
 uniform float gray;
@@ -225,7 +226,9 @@ float shadowLayer(float2 p, float dy, float blur, float alpha)
 }
 float4 PSDraw(VertInOut vert_in) : TARGET
 {
-	if (mode < 0.5) {
+	if (mode < 0.5)
+		return image.Sample(textureSampler, vert_in.uv) * color;
+	if (mode > 3.5) {
 		float2 uv = vert_in.uv;
 		float4 c = image.Sample(textureSampler, uv);
 		if (blur.x > 0.0) {
@@ -677,8 +680,12 @@ public:
 		ts.bottomSize = s.value("title_bottom_size", 20);
 		ts.accent = parseAccent(s.value("title_accent", "none"));
 		ts.accentSize = s.value("title_accent_size", 4);
-		if (std::string logo = s.value("title_logo_file", ""); !logo.empty())
-			ts.logoImage = QImage(QString::fromStdString(logo));
+		// Read once, not at every state change
+		if (std::string logo = s.value("title_logo_file", ""); logo != logoPath_) {
+			logoPath_ = logo;
+			logoImage_ = logo.empty() ? QImage() : QImage(QString::fromStdString(logo));
+		}
+		ts.logoImage = logoImage_;
 		model->titleClear = model->titleStyle.fit && s.value("title_clear", true);
 		model->titleScale = std::max(10, s.value("title_size", 100)) / 100.0;
 		model->caption = CaptionPlace::parse(s.value("caption_position", "bottom_center"));
@@ -974,10 +981,16 @@ public:
 
 	double viewportHeight() const { return std::max(1.0, model_->height - model_->titleRoom()); }
 
-	View viewNow(double t) const
+	bool drifting(double t) const
+	{
+		return model_->idle == "drift" && !model_->focus.active && (!moving_ || t >= moveStart_ + moveTime_);
+	}
+
+	/** Where the camera is; drifting, swaying around it unless asked for where it rests */
+	View viewNow(double t, bool drift = true) const
 	{
 		// Nothing in focus, drifting: a slow sway around the view, never still
-		if (model_->idle == "drift" && !model_->focus.active && (!moving_ || t >= moveStart_ + moveTime_)) {
+		if (drift && drifting(t)) {
 			View v = view_;
 			const double pi = 3.14159265358979;
 			v.scale *= 1.02 + 0.02 * std::sin(t * 2 * pi / 17);
@@ -1219,7 +1232,9 @@ public:
 	{
 		const Model &m = *model_;
 		double vw = m.width, vh = viewportHeight();
-		View v = viewNow(t);
+		// Drifting, the pictures are painted once, as big as the sway gets: not again every frame
+		View v = viewNow(t, false);
+		double rest = drifting(t) ? v.scale * 1.04 : v.scale;
 		bool moving = moving_ && t < moveStart_ + moveTime_;
 		moving_ = moving;
 		// Where the camera will be, every 80 ms to the end of its move
@@ -1259,7 +1274,7 @@ public:
 				priority = 1e6;
 			} else if (visible && !moving) {
 				// At rest: as sharp as can be
-				scale = v.scale;
+				scale = rest;
 				priority = 1000 - std::hypot((e.box.x + e.box.w / 2 - shown.x - shown.w / 2) / shown.w,
 							     (e.box.y + e.box.h / 2 - shown.y - shown.h / 2) / shown.h);
 			} else if (moving) {
@@ -1405,9 +1420,13 @@ public:
 			 static_cast<float>(alpha));
 		vec2_set(&step, static_cast<float>(blur / gs_texture_get_width(tex.tex)),
 			 static_cast<float>(blur / gs_texture_get_height(tex.tex)));
-		gs_effect_set_float(modeParam_, 0);
-		gs_effect_set_float(grayParam_, static_cast<float>(gray));
-		gs_effect_set_vec2(blurParam_, &step);
+		// The plain picture's path unless out of focus effects are on
+		bool effects = gray > 0 || blur > 0;
+		gs_effect_set_float(modeParam_, effects ? 4.0f : 0.0f);
+		if (effects) {
+			gs_effect_set_float(grayParam_, static_cast<float>(gray));
+			gs_effect_set_vec2(blurParam_, &step);
+		}
 		gs_effect_set_texture(imageParam_, tex.tex);
 		gs_effect_set_vec4(colorParam_, &color);
 		gs_matrix_push();
@@ -1650,8 +1669,9 @@ private:
 	// The source's thread's
 	json lastInput_;
 	bool warned_ = false;
-	std::string imagePath_;
+	std::string imagePath_, logoPath_;
 	std::shared_ptr<gs_image_file_ex_t> image_;
+	QImage logoImage_;
 	/** What was last in focus, on the bracket of a signature */
 	std::optional<Box> held_;
 	size_t heldSignature_ = 0;
@@ -1946,12 +1966,16 @@ obs_properties_t *getProperties(void *data)
 			     obs_group_type type = OBS_GROUP_NORMAL) {
 		obs_property_set_visible(obs_properties_add_group(props, name, text(label), type, content), false);
 	};
-	auto addFont = [](obs_properties_t *to, const char *key, const char *label) {
+	// The installed fonts, listed once for the four lists
+	std::vector<QByteArray> families;
+	for (const QString &family : QFontDatabase::families())
+		families.push_back(family.toUtf8());
+	auto addFont = [&families](obs_properties_t *to, const char *key, const char *label) {
 		obs_property_t *list =
 			obs_properties_add_list(to, key, text(label), OBS_COMBO_TYPE_EDITABLE, OBS_COMBO_FORMAT_STRING);
 		obs_property_list_add_string(list, text("Choice.theme"), "");
-		for (const QString &family : QFontDatabase::families())
-			obs_property_list_add_string(list, family.toUtf8().constData(), family.toUtf8().constData());
+		for (const QByteArray &family : families)
+			obs_property_list_add_string(list, family.constData(), family.constData());
 	};
 	auto addColor = [](obs_properties_t *to, const std::string &key, const std::string &label) {
 		return obs_properties_add_color(to, ("color_" + key).c_str(), text(label));

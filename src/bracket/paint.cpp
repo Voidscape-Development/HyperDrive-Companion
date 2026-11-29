@@ -466,8 +466,10 @@ void drawIcon(QPainter &p, const Theme &t, const QRectF &r, const QImage &image,
 }
 
 /** One of a set's two rows: HDBracket.UpdateSet() and index.css */
-void drawPlayer(QPainter &p, const Scene &scene, const Theme &t, const json &set, int n, const QRectF &row, double left)
+void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const QRectF &row, double left,
+		uint32_t background)
 {
+	const Theme &t = scene.theme;
 	const Style &st = t.style;
 	static const json none;
 	const json &seats = at(set, "players");
@@ -494,7 +496,7 @@ void drawPlayer(QPainter &p, const Scene &scene, const Theme &t, const json &set
 		[&](QPainter &q) {
 			// The row is a .container too
 			q.setPen(Qt::NoPen);
-			q.setBrush(qcolor(t.background));
+			q.setBrush(qcolor(background));
 			q.drawRoundedRect(row, radius, radius);
 			QPainterPath clip;
 			clip.addRoundedRect(row, radius, radius);
@@ -630,14 +632,6 @@ void drawAccent(QPainter &p, const QRectF &r, double radius, Accent accent, doub
 		double in = size / 2, rr = std::max(0.0, radius - in);
 		p.drawRoundedRect(r.adjusted(in, in, -in, -in), rr, rr);
 	}
-}
-
-/** A rounded box filled with the background (the source draws its shadow) */
-void card(QPainter &p, const Theme &t, const QRectF &r)
-{
-	p.setPen(Qt::NoPen);
-	p.setBrush(qcolor(t.background));
-	p.drawRoundedRect(r, t.radius / 2, t.radius / 2);
 }
 
 } // namespace
@@ -778,8 +772,8 @@ void Assets::fetch(const std::string &path, bool isFont)
 Sprite paintSet(const Scene &scene, const std::string &id, const Box &box, double scale)
 {
 	const json &set = at(at(scene.bracket, "sets"), id);
-	Theme t = scene.theme;
-	t.background = sideBackground(t, str(set, "side"));
+	const Theme &t = scene.theme;
+	uint32_t background = sideBackground(t, str(set, "side"));
 	// Being played: started, not decided
 	bool started = false;
 	for (const json &score : at(set, "score"))
@@ -788,14 +782,16 @@ Sprite paintSet(const Scene &scene, const std::string &id, const Box &box, doubl
 		    !at(set, "winner").is_number();
 	return paint(grow(box, 8), scale, [&](QPainter &p) {
 		QRectF r = rectOf(box);
-		card(p, t, r);
+		p.setPen(Qt::NoPen);
+		p.setBrush(qcolor(background));
+		p.drawRoundedRect(r, t.radius / 2, t.radius / 2);
 		QPainterPath clip;
 		clip.addRoundedRect(r, t.radius / 2, t.radius / 2);
 		p.setClipPath(clip);
 		double left = t.identifier ? kIdentifierW : 0;
 		for (int n = 0; n < 2; n++)
-			drawPlayer(p, scene, t, set, n, QRectF(r.x(), r.y() + n * (kRowH + kRowGap), r.width(), kRowH),
-				   left);
+			drawPlayer(p, scene, set, n, QRectF(r.x(), r.y() + n * (kRowH + kRowGap), r.width(), kRowH),
+				   left, background);
 		if (t.identifier) {
 			QRectF identifier(r.x(), r.y(), kIdentifierW, r.height());
 			p.fillRect(identifier, brush(t.score, identifier));
