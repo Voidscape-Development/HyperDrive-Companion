@@ -75,8 +75,20 @@ const std::pair<const char *, const char *> kIcons[] = {
 	{"text", "<path d='m5 20 7-16 7 16M8 14h8'/>"},
 	{"shape", "<rect x='4' y='4' width='16' height='16' rx='5'/>"},
 	{"caption", "<rect x='3' y='14' width='18' height='7' rx='2'/><path d='M3 10h18M7 6h10'/>"},
+	{"looks", "<path d='M12 3l2.2 5.6L20 9l-4.5 3.8L17 19l-5-3.2L7 19l1.5-6.2L4 9l5.8-.4z'/>"},
+	{"sets",
+	 "<rect x='3' y='5' width='18' height='6' rx='1.5'/><rect x='3' y='13' width='18' height='6' rx='1.5'/>"},
+	{"lines", "<path d='M3 6h6v12h6M9 12h12'/>"},
+	{"rounds", "<path d='M4 5h16v6H4zM4 15h10'/>"},
+	{"motion", "<path d='M5 12h10M11 6l6 6-6 6M19 6v12'/>"},
 	{"extras", "<path d='M4 6h16M4 12h16M4 18h10'/>"},
 };
+// The side menu's sections, by page: what picks the bracket, the bracket, the focus, the page, the motion
+const std::pair<const char *, const char *> kSections[] = {
+	{"source", "source"},  {"looks", "source"},   {"sets", "bracket"},  {"lines", "bracket"},
+	{"rounds", "bracket"}, {"extras", "bracket"}, {"theme", "bracket"}, {"colors", "bracket"},
+	{"text", "bracket"},   {"shape", "bracket"},  {"camera", "focus"},  {"glow", "focus"},
+	{"caption", "focus"},  {"title", "page"},     {"look", "page"},     {"motion", "motion"}};
 const char *kReset = "<path d='M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5'/>";
 
 QString q(const char *s)
@@ -151,6 +163,7 @@ private:
 	void reset(int page);
 	void changed();
 	void filter();
+	void showPage(int page);
 	void exportSettings();
 	void importSettings();
 	void grab();
@@ -162,6 +175,8 @@ private:
 	QLineEdit *search_;
 	QLabel *noMatch_;
 	QListWidget *nav_;
+	/** The section of the last page added */
+	const char *section_ = nullptr;
 	QStackedWidget *pages_;
 	QLabel *preview_, *size_;
 	QPushButton *revert_;
@@ -173,6 +188,7 @@ private:
 	std::vector<Row> rows_;
 	/** Each page's settings, for its reset */
 	std::vector<std::vector<std::string>> keys_;
+	std::vector<QToolButton *> resets_;
 
 	gs_texrender_t *texrender_ = nullptr;
 	gs_stagesurf_t *stages_[2] = {};
@@ -227,7 +243,11 @@ Editor::Editor(QWidget *parent) : QDialog(parent)
 	body->addWidget(side);
 
 	pages_ = new QStackedWidget(this);
-	connect(nav_, &QListWidget::currentRowChanged, pages_, &QStackedWidget::setCurrentIndex);
+	// A page's item has its page; a section's header, none
+	connect(nav_, &QListWidget::currentItemChanged, this, [this](QListWidgetItem *item) {
+		if (item && item->data(Qt::UserRole).toInt() >= 0)
+			pages_->setCurrentIndex(item->data(Qt::UserRole).toInt());
+	});
 	body->addWidget(pages_, 1);
 
 	// The preview, and the settings as a whole
@@ -356,7 +376,7 @@ void Editor::refreshSources()
 
 void Editor::rebuild()
 {
-	int page = std::max(0, nav_->currentRow());
+	int page = std::max(0, pages_->currentIndex());
 	while (QWidget *w = pages_->widget(0)) {
 		pages_->removeWidget(w);
 		w->deleteLater();
@@ -365,8 +385,10 @@ void Editor::rebuild()
 		QSignalBlocker block(nav_);
 		nav_->clear();
 	}
+	section_ = nullptr;
 	rows_.clear();
 	keys_.clear();
+	resets_.clear();
 	obs_properties_destroy(props_);
 	props_ = nullptr;
 	OBSSourceAutoRelease s = source();
@@ -393,7 +415,10 @@ void Editor::rebuild()
 		for (obs_property_t *c = obs_properties_first(obs_property_group_content(p)); c; obs_property_next(&c))
 			addRow(rows, c, settings);
 	}
-	nav_->setCurrentRow(std::min(page, nav_->count() - 1));
+	// Nothing to reset on a page of buttons
+	for (size_t i = 0; i < resets_.size(); i++)
+		resets_[i]->setVisible(!keys_[i].empty());
+	showPage(std::min(page, pages_->count() - 1));
 	filter();
 	changed();
 	// Enter in the search isn't a click
@@ -409,7 +434,26 @@ QVBoxLayout *Editor::addPage(const char *name, const QString &title, obs_propert
 	for (auto [n, i] : kIcons)
 		if (!strcmp(n, name))
 			icon = i;
-	new QListWidgetItem(style::icon(icon, palette().color(QPalette::WindowText)), title, nav_);
+	// A section's header before its first page
+	const char *section = "bracket";
+	for (auto [n, sec] : kSections)
+		if (!strcmp(n, name))
+			section = sec;
+	if (!section_ || strcmp(section, section_)) {
+		section_ = section;
+		QListWidgetItem *header = new QListWidgetItem(
+			T(std::string("HyperDrive.BracketEditor.Section.") + section).toUpper(), nav_);
+		header->setFlags(Qt::NoItemFlags);
+		header->setData(Qt::UserRole, -1);
+		QFont small = header->font();
+		small.setPointSizeF(small.pointSizeF() * 0.8);
+		small.setBold(true);
+		small.setLetterSpacing(QFont::AbsoluteSpacing, 1);
+		header->setFont(small);
+	}
+	QListWidgetItem *item =
+		new QListWidgetItem(style::icon(icon, palette().color(QPalette::WindowText)), title, nav_);
+	item->setData(Qt::UserRole, index);
 
 	QWidget *page = new QWidget();
 	QVBoxLayout *layout = new QVBoxLayout(page);
@@ -428,6 +472,7 @@ QVBoxLayout *Editor::addPage(const char *name, const QString &title, obs_propert
 	reset->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
 	reset->setAutoRaise(true);
 	connect(reset, &QToolButton::clicked, this, [this, index]() { this->reset(index); });
+	resets_.push_back(reset);
 	top->addWidget(reset, 0, Qt::AlignTop);
 	QFrame *card = new QFrame(page);
 	card->setObjectName(QStringLiteral("hdCard"));
@@ -482,7 +527,10 @@ void Editor::addRow(QVBoxLayout *rows, obs_property_t *p, obs_data_t *settings)
 		layout->addWidget(label(name, "hdMuted", row));
 	} else if (type == OBS_PROPERTY_BUTTON) {
 		layout->addWidget(control);
-		layout->addStretch(1);
+		if (!help.isEmpty())
+			layout->addWidget(label(help, "hdMuted", row), 1);
+		else
+			layout->addStretch(1);
 	} else {
 		QVBoxLayout *text = new QVBoxLayout();
 		text->setSpacing(2);
@@ -495,7 +543,13 @@ void Editor::addRow(QVBoxLayout *rows, obs_property_t *p, obs_data_t *settings)
 			keys_[static_cast<size_t>(page)].push_back(key);
 	}
 	rows->addWidget(row);
-	rows_.push_back({page, row, name + QLatin1Char(' ') + help});
+	// Found by its name, what it's for, its page's title, its key, and its choices
+	QString text = name + QLatin1Char(' ') + help + QLatin1Char(' ') + nav_->item(nav_->count() - 1)->text() +
+		       QLatin1Char(' ') + QString::fromStdString(key).replace('_', ' ');
+	if (type == OBS_PROPERTY_LIST)
+		for (size_t i = 0; i < obs_property_list_item_count(p); i++)
+			text += QLatin1Char(' ') + q(obs_property_list_item_name(p, i));
+	rows_.push_back({page, row, text});
 }
 
 QWidget *Editor::control(obs_property_t *p, obs_data_t *settings)
@@ -751,24 +805,44 @@ void Editor::changed()
 			    strcmp(obs_data_get_json(settings), obs_data_get_json(original_)) != 0);
 }
 
+void Editor::showPage(int page)
+{
+	for (int i = 0; i < nav_->count(); i++)
+		if (nav_->item(i)->data(Qt::UserRole).toInt() == page)
+			nav_->setCurrentRow(i);
+}
+
 void Editor::filter()
 {
 	QString text = search_->text().trimmed();
-	std::vector<int> found(static_cast<size_t>(nav_->count()));
+	std::vector<int> found(static_cast<size_t>(pages_->count()));
 	for (Row &r : rows_) {
 		bool match = text.isEmpty() || r.text.contains(text, Qt::CaseInsensitive);
 		r.widget->setVisible(match);
 		found[static_cast<size_t>(r.page)] += match;
 	}
+	// The pages without a match hidden, and the headers of sections without one
 	int first = -1;
-	for (int i = 0; i < nav_->count(); i++) {
-		nav_->item(i)->setHidden(!text.isEmpty() && !found[static_cast<size_t>(i)]);
-		if (first < 0 && !nav_->item(i)->isHidden())
-			first = i;
+	QListWidgetItem *header = nullptr;
+	bool any = false;
+	for (int i = 0; i <= nav_->count(); i++) {
+		QListWidgetItem *item = i < nav_->count() ? nav_->item(i) : nullptr;
+		int page = item ? item->data(Qt::UserRole).toInt() : -1;
+		if (!item || page < 0) {
+			if (header)
+				header->setHidden(!any);
+			header = item;
+			any = false;
+			continue;
+		}
+		item->setHidden(!text.isEmpty() && !found[static_cast<size_t>(page)]);
+		any = any || !item->isHidden();
+		if (first < 0 && !item->isHidden())
+			first = page;
 	}
-	noMatch_->setVisible(nav_->count() && first < 0);
+	noMatch_->setVisible(pages_->count() > 1 && first < 0);
 	if (first >= 0 && (!nav_->currentItem() || nav_->currentItem()->isHidden()))
-		nav_->setCurrentRow(first);
+		showPage(first);
 }
 
 void Editor::exportSettings()

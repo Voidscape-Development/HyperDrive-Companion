@@ -92,8 +92,8 @@ and maximum zoom, animation speed), unless the source overrides it.
 
 OBS's properties show what picks the bracket (instance, channel, size). The rest is in the
 **Bracket Focus editor**: **Open the editor** in the properties, or **Tools › HyperDrive Bracket
-Focus editor** for any of them. A page per group (Source, Camera, Theme, Look, Title) with a search
-across them, a live preview, each page's **Reset**, and presets: **Copy from** another Bracket Focus
+Focus editor** for any of them. Its pages, in sections (Source, Bracket, Focus, Page, Motion), with a
+search across them (names, choices and keys), a live preview, each page's **Reset**, and presets: **Copy from** another Bracket Focus
 source, **Import…**/**Export…** a file (the instance and channel stay the source's). Changes show
 right away; **Revert** puts back what the source had when the editor opened.
 
@@ -103,11 +103,16 @@ right away; **Revert** puts back what the source had when the editor opened.
 | Bracket channel | The channel shown (`main` by default) |
 | Always show the whole bracket | Ignores the focus (`?ignore_focus=1`) |
 | Width, height | 1920x1080 by default; **Use canvas size** sets them to OBS's canvas |
+| **Looks** | **Classic**, **Minimal**, **Neon** or **Broadcast**: every design setting back to its default, then the look's own. What picks the bracket and its size stay |
+| **Sets** | How much a loser darkens, struck through or italic; the winner with a bar, a check mark or its color; the score on the right or left, its width and size; sets being played marked by a red dot or edge; the sponsor tag in the accent or text color, or hidden, and what's between it and the name (a space by default); names too long squeezed or cut with "…"; seeds as `1`, `#1` or a badge, on the left or right; avatars, flags and sponsor logos square, rounded, round or the theme's, and their size |
+| **Lines** | Square or rounded elbows, or straight; their width; lines out of decided sets and out of sets not decided in colors of their own, the latter dashed; in a player's run, that player's lines in the focus color; the arrows' labels' shape and colors |
+| **Round names** | Their background, text color and size, corners and font; the one in focus's accent (a bar under, over or on the left, an outline, a tint, or none) and its thickness |
 | **Camera** | |
 | Maximum zoom | How big a set is drawn when zoomed to, at most; 0 for the layout theme's |
 | Minimum zoom | How small the bracket is drawn, at least (a big bracket stays readable, cropped); 0 for none |
 | Room around what's in focus | 60px by default |
-| When nothing is in focus | Show the whole bracket, or stay where it was |
+| When nothing is in focus | Show the whole bracket, stay where it was, tour the rounds (one every few seconds), or drift slowly around the whole |
+| Out of focus | Faded (as the theme has it), and grayed or blurred as much; the page's edges darkened while something's in focus |
 | Camera movement | Smooth, gentle, fast then slow, or steady |
 | **Override layout theme** | |
 | Out of focus opacity, camera move time, animation speed | -1 for the layout theme's |
@@ -115,11 +120,12 @@ right away; **Revert** puts back what the source had when the editor opened.
 | **Focus outline** | |
 | Outline, every mode; custom focus color | The layout theme's, shown or hidden; one color for every mode |
 | Sets, rounds, a side, a player's run, following the scoreboard, touring the rounds | Each mode's outline, shown or hidden, and its own color |
-| **Colors** | Text, sets and round names, team tags, scores and their background, the winner's score and its text, lines, standings rows and text: the layout theme's unless set |
+| **Colors** | Text, sets and round names, team tags, scores and their background, the winner's score and its text, lines, standings rows and text, and the winners' and losers' sides' sets: the layout theme's unless set |
 | **Text** | |
 | Font, text size | Any installed font, or the layout theme's; 50 to 200% |
 | Uppercase, text outline | The layout theme's, on or off |
-| **Shape** | Corner radius (or the theme's), line width, shadow strength; the round name in focus's accent (a bar under, over or on the left, an outline, a tint, or none) and its thickness |
+| **Text** extras | A font and weight for players' names, a font for scores, and the letter spacing |
+| **Shape** | Corner radius (or the theme's), shadow strength |
 | **Look** | |
 | Background | None (transparent), the layout theme's, a color, or a picture (fill, fit, stretch or tile) |
 | Intro animation, standings, byes | Shown by default |
@@ -130,7 +136,8 @@ right away; **Revert** puts back what the source had when the editor opened.
 | Accent, shape, width | The focus color as a bar under, over or on the left, an outline, the whole box, or none, and its thickness; the theme's corners, a pill or square; as wide as its text, a fixed width, or the page's |
 | Padding, text size, colors, opacity | Its own, or the theme's colors |
 | **Title bar** | Left, center and right zones, each with a top and a bottom line written as templates (as the caption's: `{tournament}` / `{event}` on the left and `{phase}` / `{group}` on the right by default), their sizes and color; the logo on the left or right, its size, or a file of your own; an accent line or box in the focus color or your own. The logo, tournament, event, phase and pool above the bracket (`index.html`), or not (`no_title.html`), with any of its fields, 50 to 200% the size, and its background's opacity. A bar takes the top or bottom of the page; floating, it's as wide as what it shows, in a corner over the bracket, which takes the whole page (as with no title); the camera frames what's in focus below or beside its corner when it would be under it, unless asked not to |
-| **Standings & sets** | Set identifiers (A, B, C…), highlighting the top N, the game difference, points and Buchholz columns: the layout theme's unless set |
+| **Standings & sets** | Set identifiers (A, B, C…), highlighting the top N and in what color, the game difference, points and Buchholz columns: the layout theme's unless set; the columns' order (`rank,name,record,points,diff,buchholz`), and every other row shaded |
+| **Motion** | The intro (on or off): sets coming from the left, right, below or above, or fading in, round by round, top to bottom or from the focus out; the focus caption fading or sliding from its edge; the title bar shown, fading or sliding in with the intro; a set flashing when its score changes. The focus outline steady, or pulsing slowly or fast |
 
 The camera moves, fades and outlines run on OBS's graphics thread every frame. Each set, round name
 and line is a picture painted on a thread of the source's own at the size the camera needs (ahead

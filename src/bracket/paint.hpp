@@ -123,8 +123,9 @@ Sprite paintHeader(const Scene &scene, const std::string &key, const Box &box, d
 Sprite paintByes(const Scene &scene, const std::string &key, const Box &box, double scale);
 /** The pool standings, from the top of box (as high as its rows) */
 Sprite paintStandings(const Scene &scene, const Box &box, double scale);
-/** A line (with its shadow), or its outline in a color */
-Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t outline = 0);
+/** A line (with its shadow) in its color (0: the theme's), dashed or not, or its outline in a color */
+Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t outline = 0, uint32_t color = 0,
+		 bool dashed = false);
 /** A round name in focus's accent (the source draws the outlines of sets in focus) */
 Sprite paintBar(const Box &box, const Theme &theme, uint32_t color, double scale);
 

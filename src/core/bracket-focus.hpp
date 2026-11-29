@@ -93,6 +93,47 @@ struct Fill {
 	double position = 50;
 };
 
+/** The source's own design choices, past the layout theme's (colors 0: the theme's) */
+struct Style {
+	// Sets: how much a loser fades, and its mark (none, strike, italic); a winner's (none, bar, check, color)
+	double loserFade = 0.4;
+	std::string loserMark = "none", winnerMark = "none";
+	bool scoreLeft = false;
+	double scoreWidth = 52, scoreScale = 1;
+	/** A set being played: none, dot or edge */
+	std::string live = "none";
+	/** The sponsor tag: accent, text or hidden; before the name with a separator */
+	std::string sponsorTag = "accent", separator = " ";
+	/** Names too long: cut with an ellipsis, not squeezed */
+	bool ellipsis = false;
+	/** plain, hash (#1) or badge; on the left or right */
+	std::string seedStyle = "plain";
+	bool seedRight = false;
+	/** Avatars, flags and sponsor icons: the theme's corners, square, rounded or circle, and their size */
+	std::string iconShape = "theme";
+	double iconScale = 1;
+	/** Fonts ("": the theme's), names' weight, and letter spacing */
+	std::string nameFont, scoreFont, roundFont;
+	bool nameBold = true;
+	double letterSpacing = 1;
+	// Lines: square, rounded or diagonal; decided and pending ones' colors; pending ones dashed
+	std::string lineShape = "square";
+	uint32_t decided = 0, pending = 0;
+	bool dashPending = false;
+	// The winners' and losers' sides' sets and round names
+	uint32_t winnersTint = 0, losersTint = 0;
+	// Round names: colors, text size, corners (-1: the theme's)
+	uint32_t roundBackground = 0, roundText = 0;
+	double roundScale = 1, roundRadius = -1;
+	// Arrows' labels: colors, and shape (theme, pill or square)
+	uint32_t labelBackground = 0, labelText = 0;
+	std::string labelShape = "theme";
+	// Standings: the columns in order, shaded every other row, the top N's color
+	std::string columns = "rank,name,record,points,diff,buchholz";
+	bool zebra = false;
+	uint32_t topColor = 0;
+};
+
 /** The layout theme's options the bracket focus layout uses (layout_theme.values) */
 struct Theme {
 	bool avatar = true, character = true, countryFlag = true, stateFlag = true, seed = true;
@@ -114,6 +155,7 @@ struct Theme {
 	/** A round name in focus's accent: under, over, left, outline, fill or none, and its thickness */
 	std::string roundAccent = "under";
 	double roundAccentSize = 4;
+	Style style;
 	/** Opacity of what's out of focus */
 	double focusDim = 0.3;
 	/** The most a set is enlarged (2 = 200%) */
