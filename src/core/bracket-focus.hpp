@@ -109,6 +109,8 @@ struct Theme {
 	uint32_t chip = 0xff12111c, chipText = 0xffffffff;
 	Fill score{0xff26272c}, sponsor;
 	double radius = 12;
+	/** The source's own: text size (1 = the layout's), lines' width in world pixels, cards' shadow (1 = main.css's) */
+	double textScale = 1, lineWidth = 5, shadow = 1;
 	/** Opacity of what's out of focus */
 	double focusDim = 0.3;
 	/** The most a set is enlarged (2 = 200%) */

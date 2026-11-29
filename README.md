@@ -111,15 +111,24 @@ right away; **Revert** puts back what the source had when the editor opened.
 | Camera movement | Smooth, gentle, fast then slow, or steady |
 | **Override layout theme** | |
 | Out of focus opacity, camera move time, animation speed | -1 for the layout theme's |
-| Focus caption, outline, dim losers, round names, pending sets' sources, avatars, characters, flags, seeds | The layout theme's, shown or hidden |
-| Custom focus color | One focus color for every mode |
+| Focus caption, dim losers, round names, pending sets' sources, avatars, characters, flags, seeds | The layout theme's, shown or hidden |
+| **Focus outline** | |
+| Outline, every mode; custom focus color | The layout theme's, shown or hidden; one color for every mode |
+| Sets, rounds, a side, a player's run, following the scoreboard, touring the rounds | Each mode's outline, shown or hidden, and its own color |
+| **Colors** | Text, sets and round names, team tags, scores and their background, the winner's score and its text, lines, standings rows and text: the layout theme's unless set |
+| **Text** | |
+| Font, text size | Any installed font, or the layout theme's; 50 to 200% |
+| Uppercase, text outline | The layout theme's, on or off |
+| **Shape** | Corner radius (or the theme's), line width, shadow strength |
 | **Look** | |
-| Background | None (transparent), the layout theme's, or a color |
+| Background | None (transparent), the layout theme's, a color, or a picture (fill, fit, stretch or tile) |
 | Intro animation, standings, byes | Shown by default |
 | Focus caption position | Where the caption saying what's in focus goes: any of the 8 places along the edges (bottom center by default). The camera keeps that side free |
 | Caption margin | From the edge, 32px by default |
+| Focus caption text | Empty for HyperDrive's caption, or a template: `{label}` (HyperDrive's), `{round}`, `{player1}`, `{player2}`, `{score1}`, `{score2}`, `{tournament}`, `{event}`, `{phase}`, `{group}`, from the leftmost set in focus |
 | Largest picture size | 2048, 4096 (default) or 8192px: less video memory, or sharper close-ups |
 | **Title bar** | The logo, tournament, event, phase and pool above the bracket (`index.html`), or not (`no_title.html`), with any of its fields, 50 to 200% the size, and its background's opacity. A bar takes the top or bottom of the page; floating, it's as wide as what it shows, in a corner over the bracket, which takes the whole page (as with no title); the camera frames what's in focus below or beside its corner when it would be under it, unless asked not to |
+| **Standings & sets** | Set identifiers (A, B, C…), highlighting the top N, the game difference, points and Buchholz columns: the layout theme's unless set |
 
 The camera moves, fades and outlines run on OBS's graphics thread every frame. Each set, round name
 and line is a picture painted on a thread of the source's own at the size the camera needs (ahead

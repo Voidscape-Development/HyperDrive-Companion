@@ -70,6 +70,11 @@ const std::pair<const char *, const char *> kIcons[] = {
 	{"theme", "<path d='M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z'/>"},
 	{"look", "<path d='M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z'/><circle cx='12' cy='12' r='3'/>"},
 	{"title", "<path d='M4 7V5h16v2M9 19h6M12 5v14'/>"},
+	{"glow", "<circle cx='12' cy='12' r='4'/><circle cx='12' cy='12' r='9' stroke-dasharray='3 3'/>"},
+	{"colors", "<circle cx='8' cy='9' r='4'/><circle cx='16' cy='9' r='4'/><circle cx='12' cy='16' r='4'/>"},
+	{"text", "<path d='m5 20 7-16 7 16M8 14h8'/>"},
+	{"shape", "<rect x='4' y='4' width='16' height='16' rx='5'/>"},
+	{"extras", "<path d='M4 6h16M4 12h16M4 18h10'/>"},
 };
 const char *kReset = "<path d='M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5'/>";
 
@@ -536,32 +541,88 @@ QWidget *Editor::control(obs_property_t *p, obs_data_t *settings)
 	case OBS_PROPERTY_COLOR:
 	case OBS_PROPERTY_COLOR_ALPHA: {
 		bool alpha = type == OBS_PROPERTY_COLOR_ALPHA;
-		QToolButton *b = new QToolButton();
+		// A color whose default is none: the layout theme's until set
+		bool optional = !alpha && !obs_data_get_default_int(settings, key.c_str());
+		QWidget *box = new QWidget();
+		QHBoxLayout *layout = new QHBoxLayout(box);
+		layout->setContentsMargins(0, 0, 0, 0);
+		layout->setSpacing(2);
+		QToolButton *clear = optional ? new QToolButton(box) : nullptr;
+		QToolButton *b = new QToolButton(box);
 		b->setObjectName(QStringLiteral("hdSwatch"));
 		b->setIconSize(QSize(24, 24));
-		auto show = [b](const QColor &c) {
+		auto show = [b, clear](const QColor &c) {
+			bool none = clear && !c.alpha();
 			b->setProperty("color", c);
-			b->setIcon(style::swatch(c.name(QColor::HexArgb), 24));
-			b->setToolTip(c.name(QColor::HexArgb).toUpper());
+			b->setIcon(style::swatch(none ? QString() : c.name(QColor::HexArgb), 24));
+			b->setToolTip(none ? T("HyperDrive.BracketEditor.ThemeValue")
+					   : c.name(QColor::HexArgb).toUpper());
+			if (clear)
+				clear->setVisible(!none);
 		};
-		auto set = [this, key, show](const QColor &c) {
+		auto set = [this, key, show, optional](const QColor &c) {
 			show(c);
-			edit([&](obs_data_t *d) { obs_data_set_int(d, key.c_str(), fromColor(c)); });
+			edit([&](obs_data_t *d) {
+				if (optional && !c.alpha())
+					obs_data_unset_user_value(d, key.c_str());
+				else
+					obs_data_set_int(d, key.c_str(), fromColor(c));
+			});
 		};
 		QColor c = toColor(obs_data_get_int(settings, key.c_str()));
-		if (!alpha)
+		if (!alpha && (c.alpha() || !optional))
 			c.setAlpha(255);
 		show(c);
+		if (clear) {
+			clear->setText(QStringLiteral("✕"));
+			clear->setToolTip(T("HyperDrive.BracketEditor.Clear"));
+			clear->setAutoRaise(true);
+			connect(clear, &QToolButton::clicked, this, [set]() { set(QColor(0, 0, 0, 0)); });
+			layout->addWidget(clear);
+		}
+		layout->addWidget(b);
 		// Shown as it's picked; cancelled, back to what it was
 		connect(b, &QToolButton::clicked, this, [this, b, alpha, set, name = q(obs_property_description(p))]() {
 			QColor was = b->property("color").value<QColor>();
-			QColorDialog dialog(was, this);
+			QColorDialog dialog(was.alpha() || alpha ? was : QColor(Qt::white), this);
 			dialog.setWindowTitle(name);
 			dialog.setOption(QColorDialog::ShowAlphaChannel, alpha);
 			connect(&dialog, &QColorDialog::currentColorChanged, this, set);
 			set(dialog.exec() == QDialog::Accepted ? dialog.currentColor() : was);
 		});
-		return b;
+		return box;
+	}
+	case OBS_PROPERTY_TEXT: {
+		QLineEdit *line = new QLineEdit(q(obs_data_get_string(settings, key.c_str())));
+		line->setMinimumWidth(240);
+		connect(line, &QLineEdit::textEdited, this, [this, key](const QString &v) {
+			edit([&](obs_data_t *d) { obs_data_set_string(d, key.c_str(), v.toUtf8().constData()); });
+		});
+		return line;
+	}
+	case OBS_PROPERTY_PATH: {
+		QWidget *box = new QWidget();
+		QHBoxLayout *layout = new QHBoxLayout(box);
+		layout->setContentsMargins(0, 0, 0, 0);
+		QLineEdit *line = new QLineEdit(q(obs_data_get_string(settings, key.c_str())), box);
+		line->setMinimumWidth(180);
+		auto set = [this, key](const QString &v) {
+			edit([&](obs_data_t *d) { obs_data_set_string(d, key.c_str(), v.toUtf8().constData()); });
+		};
+		connect(line, &QLineEdit::editingFinished, this, [line, set]() { set(line->text()); });
+		QPushButton *browse = new QPushButton(T("HyperDrive.BracketEditor.Browse"), box);
+		connect(browse, &QPushButton::clicked, this,
+			[this, line, set, filter = q(obs_property_path_filter(p)),
+			 title = q(obs_property_description(p))]() {
+				QString file = QFileDialog::getOpenFileName(this, title, line->text(), filter);
+				if (!file.isEmpty()) {
+					line->setText(file);
+					set(file);
+				}
+			});
+		layout->addWidget(line, 1);
+		layout->addWidget(browse);
+		return box;
 	}
 	case OBS_PROPERTY_BUTTON: {
 		QPushButton *b = new QPushButton(q(obs_property_description(p)));

@@ -196,7 +196,7 @@ QFont font(const Theme &theme, double px, bool bold = true, bool italic = false)
 {
 	QFont f;
 	f.setFamilies(assets ? assets->families(theme.font) : QStringList{qs(theme.font)});
-	f.setPixelSize(std::max(1, static_cast<int>(std::lround(px))));
+	f.setPixelSize(std::max(1, static_cast<int>(std::lround(px * theme.textScale))));
 	f.setWeight(bold ? QFont::Bold : QFont::Normal);
 	f.setItalic(italic);
 	// body's letter-spacing
@@ -266,7 +266,7 @@ void drawText(QPainter &p, const Theme &theme, const QRectF &r, const QString &t
 }
 
 /** index.css's --bf-shadow, under a rounded box */
-void shadow(QPainter &p, const QRectF &r, double radius)
+void shadow(QPainter &p, const QRectF &r, double radius, double strength)
 {
 	struct {
 		double dy, blur, alpha;
@@ -277,7 +277,7 @@ void shadow(QPainter &p, const QRectF &r, double radius)
 		int steps = std::max(1, static_cast<int>(std::ceil(l.blur)));
 		for (int i = 0; i < steps; i++) {
 			double by = l.blur * ((i + 0.5) / steps - 0.5);
-			p.setBrush(QColor(0, 0, 0, static_cast<int>(255 * l.alpha / steps)));
+			p.setBrush(QColor(0, 0, 0, std::min(255, static_cast<int>(255 * l.alpha * strength / steps))));
 			p.drawRoundedRect(r.adjusted(-by, -by + l.dy, by, by + l.dy), radius + by, radius + by);
 		}
 	}
@@ -815,7 +815,7 @@ Sprite paintStandings(const Scene &scene, const Box &box, double scale)
 			bool top = t.highlightTop > 0 && number(get(row, "rank")) <= t.highlightTop;
 			QPainterPath shape;
 			shape.addRoundedRect(QRectF(box.x, y, box.w, rowH), r, r);
-			shadow(p, QRectF(box.x, y, box.w, rowH), r);
+			shadow(p, QRectF(box.x, y, box.w, rowH), r, t.shadow);
 			p.fillPath(shape, qcolor(t.chip));
 			x = box.x;
 			for (size_t c = 0; c < columns.size(); c++) {
@@ -876,7 +876,8 @@ Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t ou
 	double labelW = outline || line.label.empty() ? 0 : widthOf({{qs(line.label), f, {}}}) + 24;
 	auto [lx, ly] = line.labelAt();
 	QRectF chip(lx, ly - 15, labelW, 30);
-	Box area = grow(line.bounds(), 12);
+	double width = theme.lineWidth;
+	Box area = grow(line.bounds(), std::max(12.0, width + 6));
 	if (labelW > 0)
 		area = unite(area, {lx - 6, ly - 21, labelW + 12, 44});
 	return paint(area, scale, [&](QPainter &p) {
@@ -891,17 +892,18 @@ Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t ou
 		}
 		p.setBrush(Qt::NoBrush);
 		if (outline) {
-			p.setPen(QPen(qcolor(outline), 6, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+			p.setPen(QPen(qcolor(outline), width + 1, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
 			p.drawPath(path);
 			return;
 		}
-		p.setPen(QPen(QColor(0, 0, 0, 38), 9, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+		p.setPen(QPen(QColor(0, 0, 0, std::min(255, static_cast<int>(38 * theme.shadow))), width + 4,
+			      Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
 		p.drawPath(path.translated(0, 2));
-		p.setPen(QPen(qcolor(theme.lines), 5, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
+		p.setPen(QPen(qcolor(theme.lines), width, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
 		p.drawPath(path);
 		if (labelW <= 0)
 			return;
-		shadow(p, chip, theme.radius / 2);
+		shadow(p, chip, theme.radius / 2, theme.shadow);
 		p.setPen(Qt::NoPen);
 		p.setBrush(qcolor(theme.background));
 		p.drawRoundedRect(chip, theme.radius / 2, theme.radius / 2);
