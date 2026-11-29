@@ -885,10 +885,12 @@ Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t ou
 		for (size_t i = 1; i < line.points.size(); i++)
 			path.lineTo(line.points[i][0], line.points[i][1]);
 		if (line.arrow) {
+			// As big as the line is thick
 			const auto &[x, y] = line.points.back();
-			path.moveTo(x - 10, y - 8);
+			double k = std::max(1.0, width / 5);
+			path.moveTo(x - 10 * k, y - 8 * k);
 			path.lineTo(x, y);
-			path.lineTo(x - 10, y + 8);
+			path.lineTo(x - 10 * k, y + 8 * k);
 		}
 		p.setBrush(Qt::NoBrush);
 		if (outline) {
