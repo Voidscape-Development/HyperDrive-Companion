@@ -188,11 +188,10 @@ uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform float4 color;
 // 0: a picture; 1: a focus ring and its glow; 2: a card's shadow; 3: the page's dark edges;
-// 4: a picture out of focus, grayed and blurred
+// 4: a picture out of focus, grayed
 uniform float mode;
-// A picture out of focus: how gray (0 to 1), and blurred (a texel step, 0: not)
+// A picture out of focus: how gray (0 to 1)
 uniform float gray;
-uniform float2 blur;
 // The rounded box: its center and half size, from the quad's corner, in world pixels
 uniform float4 shape;
 uniform float2 size;
@@ -229,16 +228,7 @@ float4 PSDraw(VertInOut vert_in) : TARGET
 	if (mode < 0.5)
 		return image.Sample(textureSampler, vert_in.uv) * color;
 	if (mode > 3.5) {
-		float2 uv = vert_in.uv;
-		float4 c = image.Sample(textureSampler, uv);
-		if (blur.x > 0.0) {
-			float2 bx = float2(blur.x, 0.0), by = float2(0.0, blur.y);
-			c = c * 0.2 +
-			    (image.Sample(textureSampler, uv + bx) + image.Sample(textureSampler, uv - bx) +
-			     image.Sample(textureSampler, uv + by) + image.Sample(textureSampler, uv - by)) * 0.12 +
-			    (image.Sample(textureSampler, uv + bx + by) + image.Sample(textureSampler, uv - bx - by) +
-			     image.Sample(textureSampler, uv + bx - by) + image.Sample(textureSampler, uv - bx + by)) * 0.08;
-		}
+		float4 c = image.Sample(textureSampler, vert_in.uv);
 		float g = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
 		c.rgb = lerp(c.rgb, float3(g, g, g), gray);
 		return c * color;
@@ -260,6 +250,43 @@ float4 PSDraw(VertInOut vert_in) : TARGET
 }
 technique Draw { pass { vertex_shader = VSDefault(vert_in); pixel_shader = PSDraw(vert_in); } }
 )";
+
+// What's out of focus, blurred: Spectrum's dual Kawase blur, as
+// https://blog.en.uwa4d.com/2022/09/06/screen-post-processing-effects-chapter-5-dual-blur-and-its-implementation/
+// defines it. Drawn at half size, halved twice, doubled back once: most of the work on small pictures
+constexpr const char *kKawase = R"(
+uniform float4x4 ViewProj;
+uniform texture2d image;
+uniform float2 texel_step;
+sampler_state textureSampler { Filter = Linear; AddressU = Clamp; AddressV = Clamp; MinLOD = 0; MaxLOD = 0; };
+struct VertData { float4 pos : POSITION; float2 uv : TEXCOORD0; };
+VertData VSDefault(VertData v)
+{
+	v.pos = mul(float4(v.pos.xyz, 1.0), ViewProj);
+	return v;
+}
+float4 down(float2 uv)
+{
+	float2 h = 0.5 * texel_step;
+	return (4.0 * image.Sample(textureSampler, uv) + image.Sample(textureSampler, uv + h) +
+		image.Sample(textureSampler, uv + float2(-h.x, h.y)) + image.Sample(textureSampler, uv + float2(h.x, -h.y)) +
+		image.Sample(textureSampler, uv - h)) / 8.0;
+}
+float4 up(float2 uv)
+{
+	float2 s = texel_step, h = 0.5 * texel_step;
+	return (image.Sample(textureSampler, uv + float2(0.0, s.y)) + image.Sample(textureSampler, uv - float2(0.0, s.y)) +
+		image.Sample(textureSampler, uv + float2(s.x, 0.0)) + image.Sample(textureSampler, uv - float2(s.x, 0.0)) +
+		2.0 * (image.Sample(textureSampler, uv + h) + image.Sample(textureSampler, uv + float2(-h.x, h.y)) +
+		       image.Sample(textureSampler, uv + float2(h.x, -h.y)) + image.Sample(textureSampler, uv - h))) / 12.0;
+}
+float4 PSDown(VertData v) : TARGET { return down(v.uv); }
+float4 PSUp(VertData v) : TARGET { return up(v.uv); }
+technique Down { pass { vertex_shader = VSDefault(v); pixel_shader = PSDown(v); } }
+technique Up { pass { vertex_shader = VSDefault(v); pixel_shader = PSUp(v); } }
+)";
+// From the half-size layer: a quarter, an eighth, a quarter again
+constexpr int kKawaseLevels = 2;
 
 /** What's uploaded to the GPU in a frame, at most (one picture at least) */
 constexpr size_t kUploadBytes = 8 << 20;
@@ -493,8 +520,7 @@ public:
 					   {&sizeParam_, "size"},
 					   {&radiusParam_, "radius"},
 					   {&pxParam_, "px"},
-					   {&grayParam_, "gray"},
-					   {&blurParam_, "blur"}})
+					   {&grayParam_, "gray"}})
 			*param = effect_ ? gs_effect_get_param_by_name(effect_, name) : nullptr;
 		bfree(error);
 		// Every parameter has a value before the first draw, whichever comes first
@@ -505,13 +531,17 @@ public:
 			vec2_zero(&zero2);
 			for (gs_eparam_t *param : {colorParam_, shapeParam_})
 				gs_effect_set_vec4(param, &zero4);
-			for (gs_eparam_t *param : {sizeParam_, blurParam_})
-				gs_effect_set_vec2(param, &zero2);
+			gs_effect_set_vec2(sizeParam_, &zero2);
 			for (gs_eparam_t *param : {modeParam_, radiusParam_, grayParam_})
 				gs_effect_set_float(param, 0);
 			gs_effect_set_float(pxParam_, 1);
 		}
 		world_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		kawase_ = gs_effect_create(kKawase, "hyperdrive-bracket-kawase.effect", &error);
+		bfree(error);
+		layer_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		for (gs_texrender_t *&level : levels_)
+			level = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 		obs_leave_graphics();
 		std::lock_guard<std::mutex> lock(sourcesMutex);
 		sources.insert(this);
@@ -535,6 +565,10 @@ public:
 		}
 		gs_texrender_destroy(world_);
 		gs_effect_destroy(effect_);
+		gs_texrender_destroy(layer_);
+		for (gs_texrender_t *level : levels_)
+			gs_texrender_destroy(level);
+		gs_effect_destroy(kawase_);
 		obs_leave_graphics();
 	}
 
@@ -1408,25 +1442,18 @@ public:
 			sets[i]->introAt = t + time(stagger * i);
 	}
 
-	/** A picture, faded, and grayed or blurred (texture pixels) when out of focus */
-	void drawTexture(const Texture &tex, double x, double y, double scale, double alpha, double gray = 0,
-			 double blur = 0)
+	/** A picture, faded, and grayed when out of focus */
+	void drawTexture(const Texture &tex, double x, double y, double scale, double alpha, double gray = 0)
 	{
 		if (!tex.tex || alpha <= 0.002)
 			return;
 		struct vec4 color;
-		struct vec2 step;
 		vec4_set(&color, static_cast<float>(alpha), static_cast<float>(alpha), static_cast<float>(alpha),
 			 static_cast<float>(alpha));
-		vec2_set(&step, static_cast<float>(blur / gs_texture_get_width(tex.tex)),
-			 static_cast<float>(blur / gs_texture_get_height(tex.tex)));
-		// The plain picture's path unless out of focus effects are on
-		bool effects = gray > 0 || blur > 0;
-		gs_effect_set_float(modeParam_, effects ? 4.0f : 0.0f);
-		if (effects) {
+		// The plain picture's path unless it's grayed
+		gs_effect_set_float(modeParam_, gray > 0 ? 4.0f : 0.0f);
+		if (gray > 0)
 			gs_effect_set_float(grayParam_, static_cast<float>(gray));
-			gs_effect_set_vec2(blurParam_, &step);
-		}
 		gs_effect_set_texture(imageParam_, tex.tex);
 		gs_effect_set_vec4(colorParam_, &color);
 		gs_matrix_push();
@@ -1504,13 +1531,92 @@ public:
 		}
 	}
 
-	void drawElement(const Element &e, double x, double y, double scale, double alpha, double t, double gray = 0,
-			 double blur = 0)
+	void drawElement(const Element &e, double x, double y, double scale, double alpha, double t, double gray = 0)
 	{
 		double fade = e.old.tex ? std::min(1.0, (t - e.fadeStart) / std::max(0.001, time(kContentFade))) : 1;
 		if (e.old.tex && fade < 1)
-			drawTexture(e.old, x, y, scale, alpha, gray, blur);
-		drawTexture(e.tex, x, y, scale, alpha * easeSine(fade), gray, blur);
+			drawTexture(e.old, x, y, scale, alpha, gray);
+		drawTexture(e.tex, x, y, scale, alpha * easeSine(fade), gray);
+	}
+
+	/** How far out of focus a piece is, 0 to 1: grayed or blurred as much */
+	double outOfFocus(const Element &e, double t) const
+	{
+		bool dims = e.kind == kSet || e.kind == kLine || e.kind == kRound || e.kind == kByes ||
+			    e.kind == kStandings;
+		double dim = model_->scene.theme.focusDim;
+		return dims && dim < 1 ? std::clamp((1 - e.opacity.at(t)) / (1 - dim), 0.0, 1.0) : 0;
+	}
+
+	/**
+	 * The pieces through the viewport: only those blurred out of focus (1), or all of them (0), those
+	 * blurred out of focus faded as much again (as the blur comes in, they go)
+	 */
+	void drawPieces(int which, double t, const View &v, const Box &shown, double blurredAlpha = 1)
+	{
+		const Model &m = *model_;
+		bool blur = m.outOfFocus == "blur";
+		for (const Element *e : order_) {
+			if (introPending_ || e->kind == kTitle || e->kind == kLabel ||
+			    !overlaps(e->tex.tex ? e->tex.at : e->box, shown))
+				continue;
+			double out = outOfFocus(*e, t);
+			bool blurred = blur && out > 0.001;
+			if ((which == 1 && !blurred) || (which == 0 && blurred && blurredAlpha <= 0.002))
+				continue;
+			double alpha = e->opacity.at(t) * (which == 0 && blurred ? blurredAlpha : 1), dx = 0, dy = 0;
+			if (e->introAt >= 0) {
+				double k = std::clamp((t - e->introAt) / time(e->kind == kSet ? kSetIn : kFadeTime),
+						      0.0, 1.0);
+				double eased = 1 - (1 - k) * (1 - k);
+				alpha *= eased;
+				if (e->kind == kSet) {
+					const std::string &from = m.introStyle;
+					(from == "up" || from == "down" ? dy : dx) += (from == "right" || from == "up"
+											       ? 40
+										       : from == "fade" ? 0
+													: -40) *
+										      (1 - eased);
+				}
+			}
+			double x = v.left() + dx * v.scale, y = v.top() + dy * v.scale;
+			// The outlines pulse, if asked to
+			if (m.pulse > 0 && (e->kind == kRing || e->kind == kGlowLine))
+				alpha *= 0.6 + 0.4 * (0.5 + 0.5 * std::cos(t * 2 * 3.14159265358979 / m.pulse));
+			if (e->kind == kRing) {
+				drawShape(1, m.placed.sets.at(e->id), e->box, x, y, v.scale, m.focus.color, alpha);
+				continue;
+			}
+			// The cards' shadows, under them once they're painted
+			bool card = e->kind == kSet ||
+				    ((e->kind == kRound || e->kind == kPin) && m.scene.theme.roundNames);
+			if (card && e->tex.tex)
+				drawShape(2, e->box, grow(e->box, 8), x, y, v.scale, 0xff000000,
+					  alpha * m.scene.theme.shadow);
+			drawElement(*e, x, y, v.scale, alpha, t, m.outOfFocus == "desaturate" ? out : 0);
+			// A score changed: the set flashes
+			if (e->kind == kSet && e->flashAt >= 0 && t - e->flashAt < time(0.9))
+				drawShape(1, e->box, grow(e->box, 36), x, y, v.scale, m.scene.theme.winner,
+					  1 - (t - e->flashAt) / time(0.9));
+		}
+	}
+
+	/** One of the blur's passes, into a level as big as asked */
+	gs_texture_t *kawasePass(gs_texrender_t *level, const char *technique, gs_texture_t *from, uint32_t w,
+				 uint32_t h, uint32_t stepW, uint32_t stepH)
+	{
+		struct vec2 step;
+		vec2_set(&step, 1.0f / static_cast<float>(stepW), 1.0f / static_cast<float>(stepH));
+		gs_texrender_reset(level);
+		if (!gs_texrender_begin(level, w, h))
+			return from;
+		gs_ortho(0, static_cast<float>(w), 0, static_cast<float>(h), -100, 100);
+		gs_effect_set_texture(gs_effect_get_param_by_name(kawase_, "image"), from);
+		gs_effect_set_vec2(gs_effect_get_param_by_name(kawase_, "texel_step"), &step);
+		while (gs_effect_loop(kawase_, technique))
+			gs_draw_sprite(from, 0, w, h);
+		gs_texrender_end(level);
+		return gs_texrender_get_texture(level);
 	}
 
 	void render()
@@ -1529,69 +1635,59 @@ public:
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 		gs_technique_t *tech = gs_effect_get_technique(effect_, "Draw");
 
-		// The world, through the viewport: once per frame
-		if (!worldDrawn_)
-			gs_texrender_reset(world_);
-		if (!worldDrawn_ && gs_texrender_begin(world_, vw, vh)) {
+		// The world, through the viewport: once per frame. Blurring what's out of focus, that's drawn
+		// on a layer of its own at half size, blurred once, then the rest drawn sharp over it
+		if (!worldDrawn_) {
 			worldDrawn_ = true;
+			Box shown = v.shows(vw, vh);
 			struct vec4 clear;
 			vec4_zero(&clear);
-			gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
-			gs_ortho(0, static_cast<float>(vw), 0, static_cast<float>(vh), -100, 100);
-			gs_technique_begin(tech);
-			gs_technique_begin_pass(tech, 0);
-			Box shown = v.shows(vw, vh);
-			for (const Element *e : order_) {
-				if (introPending_ || e->kind == kTitle || e->kind == kLabel ||
-				    !overlaps(e->tex.tex ? e->tex.at : e->box, shown))
-					continue;
-				double alpha = e->opacity.at(t), dx = 0, dy = 0;
-				// How far out of focus: grayed or blurred as much
-				bool dims = e->kind == kSet || e->kind == kLine || e->kind == kRound ||
-					    e->kind == kByes || e->kind == kStandings;
-				double out = dims && m.scene.theme.focusDim < 1
-						     ? std::clamp((1 - alpha) / (1 - m.scene.theme.focusDim), 0.0, 1.0)
-						     : 0;
-				if (e->introAt >= 0) {
-					double k = std::clamp((t - e->introAt) /
-								      time(e->kind == kSet ? kSetIn : kFadeTime),
-							      0.0, 1.0);
-					double eased = 1 - (1 - k) * (1 - k);
-					alpha *= eased;
-					if (e->kind == kSet) {
-						const std::string &from = m.introStyle;
-						(from == "up" || from == "down" ? dy : dx) +=
-							(from == "right" || from == "up" ? 40
-							 : from == "fade"                ? 0
-											 : -40) *
-							(1 - eased);
-					}
-				}
-				double x = v.left() + dx * v.scale, y = v.top() + dy * v.scale;
-				// The outlines pulse, if asked to
-				if (m.pulse > 0 && (e->kind == kRing || e->kind == kGlowLine))
-					alpha *= 0.6 + 0.4 * (0.5 + 0.5 * std::cos(t * 2 * 3.14159265358979 / m.pulse));
-				if (e->kind == kRing) {
-					drawShape(1, m.placed.sets.at(e->id), e->box, x, y, v.scale, m.focus.color,
-						  alpha);
-					continue;
-				}
-				// The cards' shadows, under them once they're painted
-				bool card = e->kind == kSet ||
-					    ((e->kind == kRound || e->kind == kPin) && m.scene.theme.roundNames);
-				if (card && e->tex.tex)
-					drawShape(2, e->box, grow(e->box, 8), x, y, v.scale, 0xff000000,
-						  alpha * m.scene.theme.shadow);
-				drawElement(*e, x, y, v.scale, alpha, t, m.outOfFocus == "desaturate" ? out : 0,
-					    m.outOfFocus == "blur" ? out * 3 : 0);
-				// A score changed: the set flashes
-				if (e->kind == kSet && e->flashAt >= 0 && t - e->flashAt < time(0.9))
-					drawShape(1, e->box, grow(e->box, 36), x, y, v.scale, m.scene.theme.winner,
-						  1 - (t - e->flashAt) / time(0.9));
+			double amount = 0;
+			if (m.outOfFocus == "blur" && kawase_ && !introPending_)
+				for (const Element *e : order_)
+					amount = std::max(amount, outOfFocus(*e, t));
+			gs_texture_t *blurred = nullptr;
+			uint32_t hw = std::max(1u, vw / 2), hh = std::max(1u, vh / 2);
+			gs_texrender_reset(layer_);
+			if (amount > 0.001 && gs_texrender_begin(layer_, hw, hh)) {
+				gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+				gs_ortho(0, static_cast<float>(vw), 0, static_cast<float>(vh), -100, 100);
+				gs_technique_begin(tech);
+				gs_technique_begin_pass(tech, 0);
+				drawPieces(1, t, v, shown);
+				gs_technique_end_pass(tech);
+				gs_technique_end(tech);
+				gs_texrender_end(layer_);
+				// Halved twice, doubled back once: each pass replaces what it draws
+				gs_blend_state_push();
+				gs_blend_function(GS_BLEND_ONE, GS_BLEND_ZERO);
+				blurred = gs_texrender_get_texture(layer_);
+				for (int i = 1; i <= kKawaseLevels; i++)
+					blurred = kawasePass(levels_[i - 1], "Down", blurred, std::max(1u, hw >> i),
+							     std::max(1u, hh >> i), std::max(1u, hw >> i),
+							     std::max(1u, hh >> i));
+				for (int i = kKawaseLevels - 1; i >= 1; i--)
+					blurred = kawasePass(levels_[2 * kKawaseLevels - 1 - i], "Up", blurred,
+							     std::max(1u, hw >> i), std::max(1u, hh >> i),
+							     std::max(1u, hw >> (i + 1)), std::max(1u, hh >> (i + 1)));
+				gs_blend_state_pop();
 			}
-			gs_technique_end_pass(tech);
-			gs_technique_end(tech);
-			gs_texrender_end(world_);
+			gs_texrender_reset(world_);
+			if (gs_texrender_begin(world_, vw, vh)) {
+				gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+				gs_ortho(0, static_cast<float>(vw), 0, static_cast<float>(vh), -100, 100);
+				gs_technique_begin(tech);
+				gs_technique_begin_pass(tech, 0);
+				// The blur, stretched smoothly back to the viewport, coming in as the pieces go
+				double k = easeSine(amount);
+				if (blurred)
+					drawTexture({blurred, {0, 0, static_cast<double>(vw), static_cast<double>(vh)}},
+						    0, 0, 1, k);
+				drawPieces(0, t, v, shown, blurred ? 1 - k : 1);
+				gs_technique_end_pass(tech);
+				gs_technique_end(tech);
+				gs_texrender_end(world_);
+			}
 		}
 
 		// The page: the background, the title, the world under or over it, the caption
@@ -1683,8 +1779,10 @@ private:
 	bool orderDirty_ = true;
 	bool introPending_ = false;
 	double builtAt_ = 0;
-	gs_effect_t *effect_ = nullptr;
-	gs_eparam_t *grayParam_ = nullptr, *blurParam_ = nullptr;
+	gs_effect_t *effect_ = nullptr, *kawase_ = nullptr;
+	/** What's out of focus at half size, before it's blurred; the blur's levels: ¼, ⅛, then ¼ again */
+	gs_texrender_t *layer_ = nullptr, *levels_[2 * kKawaseLevels - 1] = {};
+	gs_eparam_t *grayParam_ = nullptr;
 	gs_eparam_t *imageParam_ = nullptr, *colorParam_ = nullptr, *modeParam_ = nullptr, *shapeParam_ = nullptr,
 		    *sizeParam_ = nullptr, *radiusParam_ = nullptr, *pxParam_ = nullptr;
 	double frame_ = 0;

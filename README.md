@@ -112,7 +112,7 @@ right away; **Revert** puts back what the source had when the editor opened.
 | Minimum zoom | How small the bracket is drawn, at least (a big bracket stays readable, cropped); 0 for none |
 | Room around what's in focus | 60px by default |
 | When nothing is in focus | Show the whole bracket, stay where it was, tour the rounds (one every few seconds), or drift slowly around the whole |
-| Out of focus | Faded (as the theme has it), and grayed or blurred as much; the page's edges darkened while something's in focus |
+| Out of focus | Faded (as the theme has it), and grayed or blurred as much (Spectrum's dual Kawase blur, once per frame for all of it at half size and less); the page's edges darkened while something's in focus |
 | Camera movement | Smooth, gentle, fast then slow, or steady |
 | **Override layout theme** | |
 | Out of focus opacity, camera move time, animation speed | -1 for the layout theme's |
