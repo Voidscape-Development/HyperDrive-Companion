@@ -879,7 +879,7 @@ public:
 											   : theme.style.pending;
 			bool dashed = !decided && theme.style.dashPending;
 			model->lineLooks.push_back({color, dashed});
-			model->content[keyOf(kLine, std::to_string(i))] = themeHash ^ color ^ dashed;
+			model->content[keyOf(kLine, std::to_string(i))] = themeHash ^ color ^ static_cast<size_t>(dashed);
 			model->content[keyOf(kGlowLine, std::to_string(i))] = themeHash ^ focus.color;
 		}
 
