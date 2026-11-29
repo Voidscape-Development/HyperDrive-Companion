@@ -235,7 +235,7 @@ struct Model {
 	std::string easing;
 	/** Under everything, 0xAARRGGBB (0: none), or a picture (fill, fit, stretch or tile) */
 	uint32_t background = 0;
-	std::shared_ptr<gs_image_file4_t> image;
+	std::shared_ptr<gs_image_file_ex_t> image;
 	std::string imageFit;
 	double titleHeight() const { return showTitle ? kTitleHeight * titleScale : 0; }
 	/** What the title bar takes from the bracket: nothing when it floats over it */
@@ -589,13 +589,13 @@ public:
 			imagePath_ = imagePath;
 			image_.reset();
 			if (!imagePath.empty()) {
-				image_.reset(new gs_image_file4_t(), [](gs_image_file4_t *image) {
+				image_.reset(new gs_image_file_ex_t(), [](gs_image_file_ex_t *image) {
 					obs_enter_graphics();
-					gs_image_file4_free(image);
+					gs_image_file_ex_free(image);
 					obs_leave_graphics();
 					delete image;
 				});
-				gs_image_file4_init(image_.get(), imagePath.c_str(), GS_IMAGE_ALPHA_PREMULTIPLY);
+				gs_image_file_ex_init(image_.get(), imagePath.c_str(), GS_IMAGE_ALPHA_PREMULTIPLY);
 			}
 		}
 		model->image = image_;
@@ -752,9 +752,8 @@ public:
 		// Before asking for more, so what was painted counts
 		obs_enter_graphics();
 		upload(t);
-		if (model_->image && model_->image->image3.image2.image.loaded &&
-		    !model_->image->image3.image2.image.texture)
-			gs_image_file4_init_texture(model_->image.get());
+		if (model_->image && model_->image->loaded && !model_->image->texture)
+			gs_image_file_ex_init_texture(model_->image.get());
 		for (auto &[key, e] : elements_)
 			if (e.old.tex && t - e.fadeStart >= time(kContentFade) && (e.kind != kLabel || t >= labelSwap_))
 				e.old.release();
@@ -1328,7 +1327,7 @@ public:
 			while (gs_effect_loop(solid, "Solid"))
 				gs_draw_sprite(nullptr, 0, m.width, m.height);
 		}
-		if (gs_texture_t *image = m.image ? m.image->image3.image2.image.texture : nullptr)
+		if (gs_texture_t *image = m.image ? m.image->texture : nullptr)
 			drawPicture(image, m.imageFit, m.width, m.height);
 		gs_technique_begin(tech);
 		gs_technique_begin_pass(tech, 0);
@@ -1372,7 +1371,7 @@ private:
 	json lastInput_;
 	bool warned_ = false;
 	std::string imagePath_;
-	std::shared_ptr<gs_image_file4_t> image_;
+	std::shared_ptr<gs_image_file_ex_t> image_;
 	/** What was last in focus, on the bracket of a signature */
 	std::optional<Box> held_;
 	size_t heldSignature_ = 0;
