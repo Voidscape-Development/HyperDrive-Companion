@@ -952,7 +952,7 @@ Sprite paintBar(const Box &box, const Theme &theme, uint32_t color, double scale
 		// Over the name: filled, it's tinted
 		if (accent == Accent::Fill) {
 			QColor tint = qcolor(color);
-			tint.setAlphaF(0.35);
+			tint.setAlphaF(0.35f);
 			p.fillRect(r, tint);
 		}
 		drawAccent(p, r, radius, accent, theme.roundAccentSize, qcolor(color));
