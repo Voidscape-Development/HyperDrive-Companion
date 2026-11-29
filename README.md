@@ -146,6 +146,10 @@ HyperDrive that places the bracket for it (`bracket.channels.<channel>.placement
 one, the source shows only its title bar. Images (flags, avatars, characters, the logo) and the
 layouts' fonts come from HyperDrive's web server.
 
+Not yet: an **On stream / Station N** tag on sets, and the **best-of** under round names. HyperDrive's
+bracket (`BracketExport.py`) has neither; its stream queue (`stream_queue`) has both for the sets
+queued on a stream, which could be matched to the bracket's by their start.gg id (`startggId`).
+
 ### Automation
 
 In **Tools › HyperDrive Companion › Automation**, each rule is:

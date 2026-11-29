@@ -805,11 +805,12 @@ Sprite paintSet(const Scene &scene, const std::string &id, const Box &box, doubl
 		const QColor red(0xe5, 0x48, 0x4d);
 		if (live && t.style.live == "edge")
 			p.fillRect(QRectF(r.x(), r.y(), 5, r.height()), red);
+		// Inside the set's corner: a focus outline goes around the set, never over it
 		if (live && t.style.live == "dot") {
-			p.setClipping(false);
-			p.setPen(QPen(Qt::white, 2));
+			p.setPen(QPen(Qt::white, 1.5));
 			p.setBrush(red);
-			p.drawEllipse(QPointF(r.right() - 2, r.y() + 2), 6, 6);
+			double in = std::max(9.0, t.radius / 2 * (1 - std::sqrt(0.5)) + 8);
+			p.drawEllipse(QPointF(r.right() - in, r.y() + in), 5, 5);
 		}
 	});
 }
@@ -1047,25 +1048,29 @@ Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t ou
 	if (labelW > 0)
 		area = unite(area, {lx - 6, ly - 21, labelW + 12, 44});
 	return paint(area, scale, [&](QPainter &p) {
-		QPainterPath path = linePath(line, st.lineShape);
+		// The arrow's head, as big as the line is thick: whole even when the line is dashed
+		QPainterPath path = linePath(line, st.lineShape), head;
 		if (line.arrow) {
-			// As big as the line is thick
 			const auto &[x, y] = line.points.back();
 			double k = std::max(1.0, width / 5);
-			path.moveTo(x - 10 * k, y - 8 * k);
-			path.lineTo(x, y);
-			path.lineTo(x - 10 * k, y + 8 * k);
+			head.moveTo(x - 10 * k, y - 8 * k);
+			head.lineTo(x, y);
+			head.lineTo(x - 10 * k, y + 8 * k);
 		}
+		QPainterPath whole = path;
+		whole.addPath(head);
 		p.setBrush(Qt::NoBrush);
 		if (outline) {
 			p.setPen(QPen(qcolor(outline), width + 1, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
-			p.drawPath(path);
+			p.drawPath(whole);
 			return;
 		}
 		p.setPen(QPen(QColor(0, 0, 0, std::min(255, static_cast<int>(38 * theme.shadow))), width + 4,
 			      Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin));
-		p.drawPath(path.translated(0, 2));
+		p.drawPath(whole.translated(0, 2));
 		QPen pen(qcolor(color ? color : theme.lines), width, Qt::SolidLine, Qt::FlatCap, Qt::MiterJoin);
+		p.setPen(pen);
+		p.drawPath(head);
 		if (dashed)
 			pen.setDashPattern({2, 1.5});
 		p.setPen(pen);
