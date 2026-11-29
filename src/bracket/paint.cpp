@@ -545,6 +545,21 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 		});
 }
 
+/** A box's accent, inside it (clipped to it): filling it is the caller's */
+void drawAccent(QPainter &p, const QRectF &r, double radius, Accent accent, double size, const QColor &color)
+{
+	if (accent == Accent::Under || accent == Accent::Over)
+		p.fillRect(QRectF(r.x(), accent == Accent::Under ? r.bottom() - size : r.y(), r.width(), size), color);
+	else if (accent == Accent::Left)
+		p.fillRect(QRectF(r.x(), r.y(), size, r.height()), color);
+	else if (accent == Accent::Outline) {
+		p.setPen(QPen(color, size));
+		p.setBrush(Qt::NoBrush);
+		double in = size / 2, rr = std::max(0.0, radius - in);
+		p.drawRoundedRect(r.adjusted(in, in, -in, -in), rr, rr);
+	}
+}
+
 /** A rounded box filled with the background (the source draws its shadow) */
 void card(QPainter &p, const Theme &t, const QRectF &r)
 {
@@ -913,6 +928,16 @@ Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t ou
 	});
 }
 
+Accent parseAccent(const std::string &value)
+{
+	return value == "over"      ? Accent::Over
+	       : value == "left"    ? Accent::Left
+	       : value == "outline" ? Accent::Outline
+	       : value == "fill"    ? Accent::Fill
+	       : value == "none"    ? Accent::None
+				    : Accent::Under;
+}
+
 Sprite paintBar(const Box &box, const Theme &theme, uint32_t color, double scale)
 {
 	double radius = theme.radius / 2;
@@ -923,71 +948,110 @@ Sprite paintBar(const Box &box, const Theme &theme, uint32_t color, double scale
 		QPainterPath clip;
 		clip.addRoundedRect(r, radius, radius);
 		p.setClipPath(clip);
-		p.fillRect(QRectF(r.x(), r.bottom() - 4, r.width(), 4), qcolor(color));
+		Accent accent = parseAccent(theme.roundAccent);
+		// Over the name: filled, it's tinted
+		if (accent == Accent::Fill) {
+			QColor tint = qcolor(color);
+			tint.setAlphaF(0.35);
+			p.fillRect(r, tint);
+		}
+		drawAccent(p, r, radius, accent, theme.roundAccentSize, qcolor(color));
 	});
 }
 
-Sprite paintTitle(const json &info, const Theme &t, double width, double scale, const TitleStyle &style)
+Sprite paintTitle(const json &zones, const Theme &t, double width, double scale, const TitleStyle &style)
 {
-	auto textWidth = [&](const char *key, double size) {
-		return str(info, key).empty() ? 0.0 : widthOf({{qs(str(info, key)), font(t, size), {}}});
+	static const char *kZones[] = {"left", "center", "right"};
+	auto line = [&](const char *zone, bool top) {
+		return qs(str(zones, std::string(zone) + (top ? "_top" : "_bottom")));
 	};
-	double logoW = style.logo ? 120 : 0, w = width - 48;
-	// The columns: as wide as their text, or the logo (120px) and two columns
-	// (100% wide, 16px padding) shrunk to fit, in proportion to their widths,
-	// as flex items are
-	double col1 = std::max(textWidth("tournament", 24), textWidth("event", 20)),
-	       col2 = std::max(textWidth("phase", 20), textWidth("group", 20));
+	auto textWidth = [&](const QString &text, double size) {
+		return text.isEmpty() ? 0.0 : widthOf({{text, font(t, size), {}}});
+	};
+	double logoW = style.logo ? 120 * style.logoScale : 0, w = width - 48, cols[3];
+	for (int i = 0; i < 3; i++)
+		cols[i] = std::max(textWidth(line(kZones[i], true), style.topSize),
+				   textWidth(line(kZones[i], false), style.bottomSize));
 	if (style.fit) {
-		col1 = col1 > 0 ? col1 + 32 : 0;
-		col2 = col2 > 0 ? col2 + 32 : 0;
-		w = std::min(w, 16 + logoW + col1 + col2 + 16);
+		for (double &c : cols)
+			c = c > 0 ? c + 32 : 0;
+		w = std::min(w, 16 + logoW + cols[0] + cols[1] + cols[2] + 16);
 	} else {
-		double shrink = (w + 80 + logoW) / (logoW + 2 * w);
-		logoW -= logoW * shrink;
-		col1 = col2 = w - w * shrink + 32;
+		// The logo shrinks as a flex item beside two columns as wide as the bar
+		logoW -= logoW * (w + 80 + logoW) / (logoW + 2 * w);
 	}
 	double x = !style.fit || style.align == 0 ? 24 : style.align == 2 ? width - 24 - w : (width - w) / 2;
 	QRectF bar(x, 16, w, kTitleHeight - 32);
 	return paint({x, 0, w, kTitleHeight}, scale, [&](QPainter &p) {
 		QColor background = qcolor(t.background);
 		background.setAlphaF(background.alphaF() * style.opacity);
+		double radius = t.radius / 2;
 		p.setPen(Qt::NoPen);
 		p.setBrush(background);
-		p.drawRoundedRect(bar, t.radius / 2, t.radius / 2);
+		p.drawRoundedRect(bar, radius, radius);
 		QPainterPath clip;
-		clip.addRoundedRect(bar, t.radius / 2, t.radius / 2);
+		clip.addRoundedRect(bar, radius, radius);
 		p.setClipPath(clip);
-		QRectF logo(bar.x() + 16, bar.center().y() - 60, logoW, 120);
+		QColor accent = qcolor(style.accentColor), text = qcolor(style.text ? style.text : t.text);
+		if (style.accent == Accent::Fill) {
+			p.fillRect(bar, accent);
+			if (!style.text)
+				text = qcolor(textOn(style.accentColor));
+		}
+		drawAccent(p, bar, radius, style.accent, style.accentSize, accent);
+		double h = std::min(120 * style.logoScale, bar.height());
+		QRectF logo(style.logoRight ? bar.right() - 16 - logoW : bar.x() + 16, bar.center().y() - h / 2, logoW,
+			    h);
 		if (style.logo)
-			drawImage(p, logo, image("layout/logo.png"), false, t.radius);
-		// Lines as high as their text (Saira's line height), empty ones none
-		auto column = [&](double x, double colW, const char *a, double aSize, const char *b,
-				  Qt::Alignment align) {
-			double ha = str(info, a).empty() ? 0 : aSize, hb = str(info, b).empty() ? 0 : 20;
-			QRectF r(x + 16, bar.center().y() - (ha + hb) / 2, colW - 32, ha);
-			drawText(p, t, r, qs(str(info, a)), font(t, aSize), qcolor(t.text), align);
-			drawText(p, t, QRectF(r.x(), r.bottom(), r.width(), hb), qs(str(info, b)), font(t, 20),
-				 qcolor(t.text), align);
-		};
-		column(logo.right(), col1, "tournament", 24, "event", Qt::AlignLeft);
-		column(logo.right() + col1, col2, "phase", 20, "group", style.fit ? Qt::AlignLeft : Qt::AlignRight);
+			drawImage(p, logo, style.logoImage.isNull() ? image("layout/logo.png") : style.logoImage, false,
+				  t.radius);
+		// The text beside the logo: the zones side by side as wide as their text when it fits,
+		// else each across all of it (left, centered, right)
+		QRectF area = bar.adjusted(style.logoRight ? 0 : 16 + logoW, 0, style.logoRight ? -16 - logoW : 0, 0);
+		double left = area.x();
+		for (int i = 0; i < 3; i++) {
+			QString top = line(kZones[i], true), bottom = line(kZones[i], false);
+			double ha = top.isEmpty() ? 0 : style.topSize, hb = bottom.isEmpty() ? 0 : style.bottomSize;
+			QRectF r = style.fit ? QRectF(left + 16, 0, cols[i] - 32, 0) : area.adjusted(16, 0, -16, 0);
+			r.setTop(bar.center().y() - (ha + hb) / 2);
+			r.setHeight(ha);
+			Qt::Alignment align = style.fit || i == 0 ? Qt::AlignLeft
+					      : i == 1            ? Qt::AlignHCenter
+								  : Qt::AlignRight;
+			drawText(p, t, r, top, font(t, style.topSize), text, align);
+			drawText(p, t, QRectF(r.x(), r.bottom(), r.width(), hb), bottom, font(t, style.bottomSize),
+				 text, align);
+			left += cols[i];
+		}
 	});
 }
 
-Sprite paintLabel(const std::string &label, const Theme &t, uint32_t color, double scale)
+Sprite paintLabel(const std::string &label, const Theme &t, uint32_t color, double scale, const CaptionStyle &style)
 {
-	QFont f = font(t, 30);
-	QFontMetricsF m(f);
-	double w = std::max(200.0, std::min(m.horizontalAdvance(qs(label)), 1600.0) + 56), h = 30 + 20;
+	QFont f = font(t, 30 * style.textScale), small = font(t, 20 * style.textScale, false);
+	QString sub = qs(style.subtitle);
+	double lineH = 30 * style.textScale, subH = sub.isEmpty() ? 0 : 22 * style.textScale + 2;
+	double textW = std::max(QFontMetricsF(f).horizontalAdvance(qs(label)),
+				sub.isEmpty() ? 0.0 : QFontMetricsF(small).horizontalAdvance(sub));
+	double left = style.accent == Accent::Left ? style.accentSize : 0;
+	double w = style.width > 0 ? style.width : std::max(200.0, std::min(textW, 1600.0) + 2 * style.padding + left);
+	double h = lineH + subH + 20, radius = style.radius < 0 ? t.radius / 2 : std::min(style.radius, h / 2);
 	return paint({-w / 2, -h, w, h}, scale, [&](QPainter &p) {
 		QRectF r(-w / 2, -h, w, h);
 		QPainterPath shape;
-		shape.addRoundedRect(r, t.radius / 2, t.radius / 2);
-		p.fillPath(shape, qcolor(t.background));
+		shape.addRoundedRect(r, radius, radius);
+		bool fill = style.accent == Accent::Fill;
+		QColor back = qcolor(fill ? color : style.background ? style.background : t.background);
+		back.setAlphaF(back.alphaF() * style.opacity);
+		p.fillPath(shape, back);
 		p.setClipPath(shape);
-		p.fillRect(QRectF(r.x(), r.bottom() - 4, w, 4), qcolor(color));
-		drawText(p, t, r.adjusted(28, 8, -28, -12), qs(label), f, qcolor(t.text), Qt::AlignHCenter);
+		drawAccent(p, r, radius, style.accent, style.accentSize, qcolor(color));
+		QColor text = qcolor(style.text ? style.text : fill ? textOn(color) : t.text);
+		QRectF body = r.adjusted(style.padding + left, 8, -style.padding, -12);
+		drawText(p, t, QRectF(body.x(), body.y(), body.width(), lineH), qs(label), f, text, Qt::AlignHCenter);
+		if (!sub.isEmpty())
+			drawText(p, t, QRectF(body.x(), body.y() + lineH + 2, body.width(), subH - 2), sub, small, text,
+				 Qt::AlignHCenter);
 	});
 }
 

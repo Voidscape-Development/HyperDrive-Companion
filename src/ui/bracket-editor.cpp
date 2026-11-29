@@ -74,6 +74,7 @@ const std::pair<const char *, const char *> kIcons[] = {
 	{"colors", "<circle cx='8' cy='9' r='4'/><circle cx='16' cy='9' r='4'/><circle cx='12' cy='16' r='4'/>"},
 	{"text", "<path d='m5 20 7-16 7 16M8 14h8'/>"},
 	{"shape", "<rect x='4' y='4' width='16' height='16' rx='5'/>"},
+	{"caption", "<rect x='3' y='14' width='18' height='7' rx='2'/><path d='M3 10h18M7 6h10'/>"},
 	{"extras", "<path d='M4 6h16M4 12h16M4 18h10'/>"},
 };
 const char *kReset = "<path d='M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5'/>";

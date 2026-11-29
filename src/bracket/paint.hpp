@@ -125,8 +125,12 @@ Sprite paintByes(const Scene &scene, const std::string &key, const Box &box, dou
 Sprite paintStandings(const Scene &scene, const Box &box, double scale);
 /** A line (with its shadow), or its outline in a color */
 Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t outline = 0);
-/** The bar under a round name in focus (the source draws the outlines of sets in focus) */
+/** A round name in focus's accent (the source draws the outlines of sets in focus) */
 Sprite paintBar(const Box &box, const Theme &theme, uint32_t color, double scale);
+
+/** Where a box's accent color goes: a bar under, over or along its left, all around it, filling it, or none */
+enum class Accent { Under, Over, Left, Outline, Fill, None };
+Accent parseAccent(const std::string &value);
 
 struct TitleStyle {
 	bool logo = true;
@@ -136,12 +140,35 @@ struct TitleStyle {
 	int align = 0;
 	/** Its background's */
 	double opacity = 1;
+	bool logoRight = false;
+	double logoScale = 1, topSize = 24, bottomSize = 20, accentSize = 4;
+	/** A logo file's, else HyperDrive's */
+	QImage logoImage;
+	/** 0: the theme's text */
+	uint32_t text = 0, accentColor = 0;
+	Accent accent = Accent::None;
 };
 
-/** The title bar: the logo, tournament, event, phase and phase group */
-Sprite paintTitle(const nlohmann::json &info, const Theme &theme, double width, double scale,
+/** The title bar: the logo, and the left, center and right zones' top and bottom lines ("left_top"...) */
+Sprite paintTitle(const nlohmann::json &zones, const Theme &theme, double width, double scale,
 		  const TitleStyle &style = {});
+
+struct CaptionStyle {
+	Accent accent = Accent::Under;
+	double accentSize = 4;
+	/** -1: the theme's corners */
+	double radius = -1;
+	double padding = 28, textScale = 1, opacity = 1;
+	/** 0: as wide as its text */
+	double width = 0;
+	/** 0: the theme's */
+	uint32_t background = 0, text = 0;
+	/** A second, smaller line */
+	std::string subtitle;
+};
+
 /** The caption saying what's in focus, its bottom center at (0, 0) */
-Sprite paintLabel(const std::string &label, const Theme &theme, uint32_t color, double scale);
+Sprite paintLabel(const std::string &label, const Theme &theme, uint32_t color, double scale,
+		  const CaptionStyle &style = {});
 
 } // namespace hd::bracket

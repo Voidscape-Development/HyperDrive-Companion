@@ -111,6 +111,9 @@ struct Theme {
 	double radius = 12;
 	/** The source's own: text size (1 = the layout's), lines' width in world pixels, cards' shadow (1 = main.css's) */
 	double textScale = 1, lineWidth = 5, shadow = 1;
+	/** A round name in focus's accent: under, over, left, outline, fill or none, and its thickness */
+	std::string roundAccent = "under";
+	double roundAccentSize = 4;
 	/** Opacity of what's out of focus */
 	double focusDim = 0.3;
 	/** The most a set is enlarged (2 = 200%) */
@@ -194,7 +197,7 @@ struct Room {
  * The room for a caption (as wide as width) at a place: above or under what's
  * in focus at the top or the bottom, beside it in the middle
  */
-Room captionRoom(const CaptionPlace &place, double width, double margin = kLabelMargin);
+Room captionRoom(const CaptionPlace &place, double width, double margin = kLabelMargin, double height = 50);
 
 /** Where a caption of a size goes in a viewport (page pixels): its bottom center */
 std::array<double, 2> captionAt(const CaptionPlace &place, const Box &viewport, double width, double height,

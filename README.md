@@ -119,15 +119,17 @@ right away; **Revert** puts back what the source had when the editor opened.
 | **Text** | |
 | Font, text size | Any installed font, or the layout theme's; 50 to 200% |
 | Uppercase, text outline | The layout theme's, on or off |
-| **Shape** | Corner radius (or the theme's), line width, shadow strength |
+| **Shape** | Corner radius (or the theme's), line width, shadow strength; the round name in focus's accent (a bar under, over or on the left, an outline, a tint, or none) and its thickness |
 | **Look** | |
 | Background | None (transparent), the layout theme's, a color, or a picture (fill, fit, stretch or tile) |
 | Intro animation, standings, byes | Shown by default |
-| Focus caption position | Where the caption saying what's in focus goes: any of the 8 places along the edges (bottom center by default). The camera keeps that side free |
-| Caption margin | From the edge, 32px by default |
-| Focus caption text | Empty for HyperDrive's caption, or a template: `{label}` (HyperDrive's), `{round}`, `{player1}`, `{player2}`, `{score1}`, `{score2}`, `{tournament}`, `{event}`, `{phase}`, `{group}`, from the leftmost set in focus |
 | Largest picture size | 2048, 4096 (default) or 8192px: less video memory, or sharper close-ups |
-| **Title bar** | The logo, tournament, event, phase and pool above the bracket (`index.html`), or not (`no_title.html`), with any of its fields, 50 to 200% the size, and its background's opacity. A bar takes the top or bottom of the page; floating, it's as wide as what it shows, in a corner over the bracket, which takes the whole page (as with no title); the camera frames what's in focus below or beside its corner when it would be under it, unless asked not to |
+| **Focus caption** | |
+| Position, margin | Any of the 8 places along the edges (bottom center by default), 32px from it. The camera keeps that side free, past a floating title on the same edge |
+| Text, second line | Templates: empty for HyperDrive's caption, or `{label}` (HyperDrive's), `{round}`, `{player1}`, `{player2}`, `{score1}`, `{score2}`, `{tournament}`, `{event}`, `{phase}`, `{group}` and any text, from the leftmost set in focus |
+| Accent, shape, width | The focus color as a bar under, over or on the left, an outline, the whole box, or none, and its thickness; the theme's corners, a pill or square; as wide as its text, a fixed width, or the page's |
+| Padding, text size, colors, opacity | Its own, or the theme's colors |
+| **Title bar** | Left, center and right zones, each with a top and a bottom line written as templates (as the caption's: `{tournament}` / `{event}` on the left and `{phase}` / `{group}` on the right by default), their sizes and color; the logo on the left or right, its size, or a file of your own; an accent line or box in the focus color or your own. The logo, tournament, event, phase and pool above the bracket (`index.html`), or not (`no_title.html`), with any of its fields, 50 to 200% the size, and its background's opacity. A bar takes the top or bottom of the page; floating, it's as wide as what it shows, in a corner over the bracket, which takes the whole page (as with no title); the camera frames what's in focus below or beside its corner when it would be under it, unless asked not to |
 | **Standings & sets** | Set identifiers (A, B, C…), highlighting the top N, the game difference, points and Buchholz columns: the layout theme's unless set |
 
 The camera moves, fades and outlines run on OBS's graphics thread every frame. Each set, round name

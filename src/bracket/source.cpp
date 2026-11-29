@@ -120,6 +120,8 @@ void overrideTheme(Theme &t, const json &s)
 		t.radius = radius;
 	if (int top = s.value("highlight_top", -1); top >= 0)
 		t.highlightTop = top;
+	t.roundAccent = s.value("round_accent", "under");
+	t.roundAccentSize = std::max(1, s.value("round_accent_size", 4));
 	if (int dim = s.value("focus_dim", -1); dim >= 0)
 		t.focusDim = dim / 100.0;
 	if (int ms = s.value("focus_time", -1); ms >= 0)
@@ -240,9 +242,15 @@ struct Model {
 	double titleHeight() const { return showTitle ? kTitleHeight * titleScale : 0; }
 	/** What the title bar takes from the bracket: nothing when it floats over it */
 	double titleRoom() const { return titleStyle.fit ? 0 : titleHeight(); }
+	/** A floating title on the caption's edge: the caption goes past it */
+	double captionInset() const
+	{
+		return showTitle && titleStyle.fit && caption.row == (titleBottom ? 2 : 0) ? titleHeight() : 0;
+	}
 	/** The focus caption: where it goes, and its width (for the camera's room) */
 	CaptionPlace caption;
-	double captionWidth = 0;
+	CaptionStyle captionStyle;
+	double captionWidth = 0, captionHeight = 50;
 	/** A floating title's picture, in its own pixels (before titleScale) */
 	Box titleBox;
 	/** What each piece shows, by key */
@@ -266,8 +274,8 @@ std::string slotName(const json &players, const json &slot)
 	return name;
 }
 
-/** The caption template, its {placeholders} filled from the leftmost set in focus */
-std::string fillCaption(std::string caption, const Model &m, const json &info, const json &channel)
+/** What templates fill in: the tournament's, and the leftmost set in focus's */
+std::map<std::string, std::string> placeholders(const Model &m, const json &info, const json &channel)
 {
 	std::string id;
 	for (const std::string &set : m.focus.sets)
@@ -279,7 +287,7 @@ std::string fillCaption(std::string caption, const Model &m, const json &info, c
 	std::map<std::string, std::string> values = {{"label", m.focus.label},
 						     {"tournament", hd::text(hd::get(info, "tournamentName"))},
 						     {"event", hd::text(hd::get(info, "eventName"))},
-						     {"phase", hd::text(hd::get(channel, "phase"))},
+						     {"phase", m.title.value("phase", "")},
 						     {"group", hd::text(hd::get(channel, "phaseGroup"))}};
 	if (const json *sides = hd::get(m.scene.bracket, "sides"); sides && sides->is_object())
 		for (const json &columns : *sides)
@@ -296,10 +304,16 @@ std::string fillCaption(std::string caption, const Model &m, const json &info, c
 		if (score && score->is_array() && score->size() > n && !(*score)[n].is_null())
 			values["score" + slot] = hd::number(&(*score)[n]) == -1 ? "DQ" : hd::text(&(*score)[n]);
 	}
+	return values;
+}
+
+/** A template, its {placeholders} filled in */
+std::string fill(std::string text, const std::map<std::string, std::string> &values)
+{
 	for (const auto &[key, value] : values)
-		for (size_t at; (at = caption.find("{" + key + "}")) != std::string::npos;)
-			caption.replace(at, key.size() + 2, value);
-	return caption;
+		for (size_t at; (at = text.find("{" + key + "}")) != std::string::npos;)
+			text.replace(at, key.size() + 2, value);
+	return text;
 }
 
 struct Options {
@@ -564,8 +578,19 @@ public:
 		model->showTitle = s.value("title", true);
 		std::string titlePlace = s.value("title_position", "top_left");
 		model->titleBottom = titlePlace.rfind("bottom", 0) == 0;
-		model->titleStyle = {s.value("title_logo", true), s.value("title_style", "bar") == "floating",
-				     CaptionPlace::parse(titlePlace).column, s.value("title_opacity", 100) / 100.0};
+		TitleStyle &ts = model->titleStyle;
+		ts.logo = s.value("title_logo", true);
+		ts.fit = s.value("title_style", "bar") == "floating";
+		ts.align = CaptionPlace::parse(titlePlace).column;
+		ts.opacity = s.value("title_opacity", 100) / 100.0;
+		ts.logoRight = s.value("title_logo_side", "left") == "right";
+		ts.logoScale = s.value("title_logo_size", 100) / 100.0;
+		ts.topSize = s.value("title_top_size", 24);
+		ts.bottomSize = s.value("title_bottom_size", 20);
+		ts.accent = parseAccent(s.value("title_accent", "none"));
+		ts.accentSize = s.value("title_accent_size", 4);
+		if (std::string logo = s.value("title_logo_file", ""); !logo.empty())
+			ts.logoImage = QImage(QString::fromStdString(logo));
 		model->titleClear = model->titleStyle.fit && s.value("title_clear", true);
 		model->titleScale = std::max(10, s.value("title_size", 100)) / 100.0;
 		model->caption = CaptionPlace::parse(s.value("caption_position", "bottom_center"));
@@ -606,12 +631,8 @@ public:
 				{"event", hd::text(hd::get(info, "eventName"))},
 				{"phase", phase.empty() ? hd::text(hd::get(model->scene.bracket, "name")) : phase},
 				{"group", hd::text(hd::get(channel, "phaseGroup"))}};
-		for (auto &item : model->title.items())
-			if (!s.value("title_" + item.key(), true))
-				item.value() = "";
 		const Theme &theme = model->scene.theme;
 		size_t themeHash = hashOf(input["theme"].dump() + s.dump());
-		model->content[keyOf(kTitle, "")] = hashOf(model->title.dump()) ^ themeHash;
 		if (placed) {
 			model->placed = *placed;
 			model->world = {0, 0, placed->width, placed->height};
@@ -623,8 +644,41 @@ public:
 		}
 		model->focus = computeFocus(s.value("ignore_focus", false) ? nullptr : &input["focus"],
 					    &model->scene.bracket, model->placed, theme, model->world);
-		if (std::string caption = s.value("caption_text", ""); !caption.empty() && model->focus.active)
-			model->focus.label = fillCaption(caption, *model, info, channel);
+		// The templates: the caption's lines, and the title's zones (without the fields it hides)
+		std::map<std::string, std::string> values = placeholders(*model, info, channel);
+		CaptionStyle &cs = model->captionStyle;
+		if (model->focus.active) {
+			if (std::string caption = s.value("caption_text", ""); !caption.empty())
+				model->focus.label = fill(caption, values);
+			cs.subtitle = fill(s.value("caption_subtext", ""), values);
+		}
+		cs.accent = parseAccent(s.value("caption_accent", "under"));
+		cs.accentSize = s.value("caption_accent_size", 4);
+		std::string shape = s.value("caption_shape", "theme");
+		cs.radius = shape == "pill" ? 1e4 : shape == "square" ? 0 : -1;
+		cs.padding = s.value("caption_padding", 28);
+		cs.textScale = s.value("caption_text_size", 100) / 100.0;
+		cs.opacity = s.value("caption_opacity", 100) / 100.0;
+		std::string width = s.value("caption_width", "fit");
+		cs.width = width == "fixed"                             ? s.value("caption_fixed_width", 600)
+			   : width == "full" && model->caption.row != 1 ? model->width - 2 * model->captionMargin
+									: 0;
+		auto color = [&s](const char *key) {
+			uint32_t c = s.value(key, 0u);
+			return c >> 24 ? argb(c) | 0xff000000 : 0;
+		};
+		cs.background = color("color_caption_background");
+		cs.text = color("color_caption_text");
+		for (const char *field : {"tournament", "event", "phase", "group"})
+			if (!s.value("title_" + std::string(field), true))
+				values[field] = "";
+		model->title = json::object();
+		for (const char *zone :
+		     {"left_top", "left_bottom", "center_top", "center_bottom", "right_top", "right_bottom"})
+			model->title[zone] = fill(s.value("title_" + std::string(zone), ""), values);
+		ts.text = color("color_title_text");
+		ts.accentColor = color("color_title_accent") ? color("color_title_accent") : model->focus.color;
+		model->content[keyOf(kTitle, "")] = hashOf(model->title.dump()) ^ themeHash ^ ts.accentColor;
 		const Focus &focus = model->focus;
 		int maxZoom = s.value("max_zoom", 0);
 		model->maxZoom = maxZoom > 0 ? maxZoom / 100.0 : theme.maxZoom;
@@ -646,9 +700,12 @@ public:
 		if (!focus.active && held_ && s.value("idle", "whole") == "hold" && !s.value("ignore_focus", false))
 			model->focus.box = *held_;
 		model->focusKey = hashOf(input["focus"].dump() + "|" + s.dump() + "|" + input["theme"].dump());
-		model->content[keyOf(kLabel, "")] = hashOf(focus.label) ^ themeHash ^ focus.color;
-		if (!focus.label.empty())
-			model->captionWidth = paintLabel(focus.label, theme, focus.color, 0.05).at.w;
+		model->content[keyOf(kLabel, "")] = hashOf(focus.label + "\n" + cs.subtitle) ^ themeHash ^ focus.color;
+		if (!focus.label.empty()) {
+			Box caption = paintLabel(focus.label, theme, focus.color, 0.05, cs).at;
+			model->captionWidth = caption.w;
+			model->captionHeight = caption.h;
+		}
 		if (model->titleClear)
 			model->titleBox = paintTitle(model->title, theme, model->width / model->titleScale, 0.05,
 						     model->titleStyle)
@@ -729,7 +786,7 @@ public:
 		case kTitle:
 			return paintTitle(m.title, theme, m.width / m.titleScale, job.scale, m.titleStyle);
 		case kLabel:
-			return paintLabel(m.focus.label, theme, m.focus.color, job.scale);
+			return paintLabel(m.focus.label, theme, m.focus.color, job.scale, m.captionStyle);
 		}
 		return {};
 	}
@@ -947,7 +1004,9 @@ public:
 			v.scale = std::max(v.scale, std::min(m.minZoom, m.maxZoom));
 			return v;
 		};
-		Room room = shown ? captionRoom(m.caption, m.captionWidth, m.captionMargin) : Room{};
+		Room room = shown ? captionRoom(m.caption, m.captionWidth, m.captionMargin + m.captionInset(),
+						m.captionHeight)
+				  : Room{};
 		View to = fit(room);
 		// A floating title's corner kept clear, if asked to: what's in focus
 		// goes under (or over) it, or beside it, whichever is bigger
@@ -1340,8 +1399,10 @@ public:
 				    m.titleScale, 1, t);
 		const Element &label = elements_[keyOf(kLabel, "")];
 		const Texture &caption = t < labelSwap_ && label.old.tex ? label.old : label.tex;
-		auto [cx, cy] = captionAt(m.caption, {0, top, static_cast<double>(m.width), static_cast<double>(vh)},
-					  caption.at.w, caption.at.h, m.captionMargin);
+		double inset = m.captionInset();
+		auto [cx, cy] = captionAt(
+			m.caption, {0, top + (m.titleBottom ? 0 : inset), static_cast<double>(m.width), vh - inset},
+			caption.at.w, caption.at.h, m.captionMargin);
 		drawTexture(caption, cx, cy, 1, labelAlpha(t));
 		gs_technique_end_pass(tech);
 		gs_technique_end(tech);
@@ -1441,7 +1502,17 @@ void getDefaults(obs_data_t *settings)
 				  {"background", "none"},
 				  {"title_style", "bar"},
 				  {"title_position", "top_left"},
-				  {"background_fit", "fill"}})
+				  {"background_fit", "fill"},
+				  {"round_accent", "under"},
+				  {"caption_accent", "under"},
+				  {"caption_shape", "theme"},
+				  {"caption_width", "fit"},
+				  {"title_left_top", "{tournament}"},
+				  {"title_left_bottom", "{event}"},
+				  {"title_right_top", "{phase}"},
+				  {"title_right_bottom", "{group}"},
+				  {"title_logo_side", "left"},
+				  {"title_accent", "none"}})
 		obs_data_set_default_string(settings, key, value);
 	for (auto [key, value] : {std::pair<const char *, long long>{"width", 1920},
 				  {"max_zoom", 0},
@@ -1458,6 +1529,16 @@ void getDefaults(obs_data_t *settings)
 				  {"shadow", 100},
 				  {"corner_radius", -1},
 				  {"highlight_top", -1},
+				  {"round_accent_size", 4},
+				  {"caption_accent_size", 4},
+				  {"caption_fixed_width", 600},
+				  {"caption_padding", 28},
+				  {"caption_text_size", 100},
+				  {"caption_opacity", 100},
+				  {"title_top_size", 24},
+				  {"title_bottom_size", 20},
+				  {"title_logo_size", 100},
+				  {"title_accent_size", 4},
 				  {"focus_time", -1},
 				  {"speed", -1},
 				  {"focus_color", 0xff00b8ff},
@@ -1595,6 +1676,8 @@ obs_properties_t *getProperties(void *data)
 	addInt(shape, "corner_radius", "CornerRadius", -1, 48, 1, " px");
 	addInt(shape, "line_width", "LineWidth", 1, 20, 1, " px");
 	addInt(shape, "shadow", "Shadow", 0, 200, 10, "%");
+	addList(shape, "round_accent", "RoundAccent", {"under", "over", "left", "outline", "fill", "none"}, "Accent");
+	addInt(shape, "round_accent_size", "AccentSize", 1, 16, 1, " px");
 	obs_property_set_visible(obs_properties_add_group(props, "shape", text("Shape"), OBS_GROUP_NORMAL, shape),
 				 false);
 
@@ -1607,19 +1690,37 @@ obs_properties_t *getProperties(void *data)
 	obs_properties_add_bool(look, "intro", text("Intro"));
 	obs_properties_add_bool(look, "standings", text("Standings"));
 	obs_properties_add_bool(look, "byes", text("Byes"));
-	addList(look, "caption_position", "Caption",
-		{"top_left", "top_center", "top_right", "middle_left", "middle_right", "bottom_left", "bottom_center",
-		 "bottom_right"});
-	addInt(look, "caption_margin", "CaptionMargin", 0, 200, 2, " px");
-	obs_property_set_long_description(obs_properties_add_text(look, "caption_text", text("CaptionText"),
-								  OBS_TEXT_DEFAULT),
-					  text("CaptionText.Help"));
 	obs_property_t *quality = obs_properties_add_list(look, "max_texture", text("Quality"), OBS_COMBO_TYPE_LIST,
 							  OBS_COMBO_FORMAT_INT);
 	for (int size : {2048, 4096, 8192})
 		obs_property_list_add_int(quality, (std::to_string(size) + " px").c_str(), size);
 	obs_property_set_long_description(quality, text("Quality.Help"));
 	obs_property_set_visible(obs_properties_add_group(props, "look", text("Look"), OBS_GROUP_NORMAL, look), false);
+
+	// The box saying what's in focus: where, what, and how it looks
+	obs_properties_t *caption = obs_properties_create();
+	addList(caption, "caption_position", "Caption",
+		{"top_left", "top_center", "top_right", "middle_left", "middle_right", "bottom_left", "bottom_center",
+		 "bottom_right"});
+	addInt(caption, "caption_margin", "CaptionMargin", 0, 200, 2, " px");
+	obs_property_set_long_description(obs_properties_add_text(caption, "caption_text", text("CaptionText"),
+								  OBS_TEXT_DEFAULT),
+					  text("CaptionText.Help"));
+	obs_property_set_long_description(obs_properties_add_text(caption, "caption_subtext", text("CaptionSubtext"),
+								  OBS_TEXT_DEFAULT),
+					  text("Template.Help"));
+	addList(caption, "caption_accent", "Accent", {"under", "over", "left", "outline", "fill", "none"});
+	addInt(caption, "caption_accent_size", "AccentSize", 1, 16, 1, " px");
+	addList(caption, "caption_shape", "CaptionShape", {"theme", "pill", "square"});
+	addList(caption, "caption_width", "CaptionWidth", {"fit", "fixed", "full"});
+	addInt(caption, "caption_fixed_width", "CaptionFixedWidth", 200, 1800, 10, " px");
+	addInt(caption, "caption_padding", "CaptionPadding", 0, 80, 2, " px");
+	addInt(caption, "caption_text_size", "TextSize", 50, 200, 5, "%");
+	obs_properties_add_color(caption, "color_caption_background", text("Color.caption_background"));
+	obs_properties_add_color(caption, "color_caption_text", text("Color.text"));
+	addInt(caption, "caption_opacity", "CaptionOpacity", 0, 100, 5, "%");
+	obs_property_set_visible(
+		obs_properties_add_group(props, "caption", text("CaptionGroup"), OBS_GROUP_NORMAL, caption), false);
 
 	obs_properties_t *title = obs_properties_create();
 	addList(title, "title_style", "TitleStyle", {"bar", "floating"});
@@ -1635,6 +1736,23 @@ obs_properties_t *getProperties(void *data)
 	for (const char *field : {"logo", "tournament", "event", "phase", "group"})
 		obs_properties_add_bool(title, ("title_" + std::string(field)).c_str(),
 					text("Title." + std::string(field)));
+	// What each zone shows, on its two lines
+	for (const char *zone : {"left_top", "left_bottom", "center_top", "center_bottom", "right_top", "right_bottom"})
+		obs_property_set_long_description(obs_properties_add_text(title, ("title_" + std::string(zone)).c_str(),
+									  text("Zone." + std::string(zone)),
+									  OBS_TEXT_DEFAULT),
+						  text("Template.Help"));
+	addInt(title, "title_top_size", "TopSize", 10, 60, 1, " px");
+	addInt(title, "title_bottom_size", "BottomSize", 10, 60, 1, " px");
+	obs_properties_add_color(title, "color_title_text", text("Color.text"));
+	addList(title, "title_logo_side", "LogoSide", {"left", "right"});
+	addInt(title, "title_logo_size", "LogoSize", 25, 200, 5, "%");
+	obs_properties_add_path(title, "title_logo_file", text("LogoFile"), OBS_PATH_FILE,
+				"Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp *.svg)", nullptr);
+	addList(title, "title_accent", "Accent", {"under", "over", "left", "outline", "fill", "none"});
+	addInt(title, "title_accent_size", "AccentSize", 1, 16, 1, " px");
+	obs_property_set_long_description(obs_properties_add_color(title, "color_title_accent", text("AccentColor")),
+					  text("AccentColor.Help"));
 	obs_property_set_visible(obs_properties_add_group(props, "title", text("Title"), OBS_GROUP_CHECKABLE, title),
 				 false);
 
