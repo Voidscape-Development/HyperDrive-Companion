@@ -260,10 +260,10 @@ Editor::Editor(QWidget *parent) : QDialog(parent)
 			menu->addAction(T("HyperDrive.BracketEditor.NoOther"))->setEnabled(false);
 	});
 	presets->addWidget(copy);
-	for (auto [key, fn] : {std::pair<const char *, void (Editor::*)()>{"Import", &Editor::importSettings},
-			       {"Export", &Editor::exportSettings}}) {
-		QPushButton *b = new QPushButton(T(std::string("HyperDrive.BracketEditor.") + key), column);
-		connect(b, &QPushButton::clicked, this, [this, fn]() { (this->*fn)(); });
+	for (const auto &item : {std::pair<const char *, void (Editor::*)()>{"Import", &Editor::importSettings},
+				 {"Export", &Editor::exportSettings}}) {
+		QPushButton *b = new QPushButton(T(std::string("HyperDrive.BracketEditor.") + item.first), column);
+		connect(b, &QPushButton::clicked, this, [this, fn = item.second]() { (this->*fn)(); });
 		presets->addWidget(b);
 	}
 	presets->addStretch(1);
