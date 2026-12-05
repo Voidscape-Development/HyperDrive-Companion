@@ -20,6 +20,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <sstream>
 
 namespace hd {
 
@@ -369,6 +370,28 @@ bool DisplayState::allShown() const
 	}
 	for (const auto &entry : groups) {
 		if (!entry.second)
+			return false;
+	}
+	return true;
+}
+
+bool DisplayState::shown(const std::string &folder, const std::string &groups) const
+{
+	if (auto it = folders.find(folder); it != folders.end() && !it->second)
+		return false;
+	// Each group as the layouts name it: lowercase, its spaces single, at most 40 letters
+	std::istringstream list(groups);
+	for (std::string item; std::getline(list, item, ',');) {
+		std::istringstream words(item);
+		std::string name;
+		for (std::string word; words >> word;)
+			name += (name.empty() ? "" : " ") + word;
+		std::transform(name.begin(), name.end(), name.begin(),
+			       [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+		name = name.substr(0, 40);
+		while (!name.empty() && name.back() == ' ')
+			name.pop_back();
+		if (auto it = this->groups.find(name); !name.empty() && it != this->groups.end() && !it->second)
 			return false;
 	}
 	return true;
