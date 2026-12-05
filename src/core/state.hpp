@@ -122,6 +122,8 @@ struct DisplayState {
 	std::map<std::string, bool> groups;
 	/** Every folder and group is shown */
 	bool allShown() const;
+	/** As a layout decides: its folder and each of its groups ("main, Top 8") not hidden */
+	bool shown(const std::string &folder, const std::string &groups) const;
 };
 
 DisplayState displayState(const json &state);

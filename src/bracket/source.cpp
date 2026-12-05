@@ -318,6 +318,8 @@ struct Model {
 	json title;
 	uint32_t width = 1920, height = 1080;
 	bool showTitle = true, titleBottom = false, titleClear = false, intro = true;
+	/** Not hidden by Display Controls: its folder (bracket_focus) and its groups on */
+	bool visible = true;
 	TitleStyle titleStyle;
 	double titleScale = 1, padding = kPadding, minZoom = 0, captionMargin = kLabelMargin, maxTexture = 4096;
 	std::string easing;
@@ -602,6 +604,10 @@ public:
 		o.s = json::parse(obs_data_get_json_with_defaults(settings), nullptr, false);
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
+			// The intro changed (not the first settings): played again, to see it
+			for (const char *key : {"intro", "intro_style", "intro_order", "title_motion"})
+				if (!options_.s.empty() && options_.s.value(key, json()) != o.s.value(key, json()))
+					replay_ = 1;
 			options_ = o;
 			dirty_ = true;
 		}
@@ -611,6 +617,15 @@ public:
 	}
 
 	obs_source_t *self() const { return self_; }
+	/** Played on the next frame: the intro (1), or the outro then the intro (2) */
+	void replay(int what) { replay_ = what; }
+	/** The color an unset color setting shows (the theme's, 0xAARRGGBB), 0 for none */
+	uint32_t themeColor(const std::string &key)
+	{
+		std::lock_guard<std::mutex> lock(mutex_);
+		auto it = themeColors_.find(key);
+		return it == themeColors_.end() ? 0 : it->second;
+	}
 	uint32_t width() const { return width_; }
 	uint32_t height() const { return height_; }
 
@@ -680,6 +695,8 @@ public:
 			input["theme"] = theme ? *theme : json();
 			const json *info = hd::get(state, "tournamentInfo");
 			input["info"] = info ? *info : json();
+			input["visible"] =
+				hd::displayState(state).shown("bracket_focus", options.s.value("display", ""));
 		});
 		if (input == lastInput_)
 			return;
@@ -739,6 +756,7 @@ public:
 		model->titleMotion = s.value("title_motion", "none");
 		model->scoreFlash = s.value("score_flash", "none") == "ring";
 		model->intro = s.value("intro", true);
+		model->visible = input["visible"];
 		model->maxTexture = s.value("max_texture", 4096);
 		model->scene.bracket = channel.contains("bracket") ? channel["bracket"] : json::object();
 		model->scene.players = input["players"];
@@ -925,8 +943,25 @@ public:
 			model->content[keyOf(kGlowLine, std::to_string(i))] = themeHash ^ focus.color;
 		}
 
+		// What the unset colors show
+		std::map<std::string, uint32_t> colors;
+		for (auto [key, field] : kColors)
+			colors["color_" + std::string(key)] = theme.*field;
+		colors["color_score"] = theme.score.color;
+		colors["color_line_decided"] = colors["color_line_pending"] = theme.lines;
+		colors["color_standings_top"] = theme.winner;
+		colors["color_title_accent"] = theme.focus;
+		for (const char *key : {"arrow", "round", "caption"}) {
+			colors["color_" + std::string(key) + "_background"] = theme.background;
+			colors["color_" + std::string(key) + "_text"] = theme.text;
+		}
+		colors["color_title_text"] = theme.text;
+		for (const char *mode : kGlowModes)
+			colors["color_glow_" + std::string(mode)] = theme.glowColor(mode);
+
 		std::lock_guard<std::mutex> lock(mutex_);
 		pending_ = model;
+		themeColors_ = std::move(colors);
 	}
 
 	static Sprite paintJob(const Job &job)
@@ -976,6 +1011,17 @@ public:
 			apply(model, t);
 		if (!model_)
 			return;
+		if (int what = replay_.exchange(0); what && shown_) {
+			if (what == 2)
+				reshowAt_ = t + hide(t);
+			else
+				introPending_ = true;
+		}
+		if (reshowAt_ > 0 && t >= reshowAt_) {
+			reshowAt_ = 0;
+			if (model_->visible)
+				show();
+		}
 		// Before asking for more, so what was painted counts
 		obs_enter_graphics();
 		upload(t);
@@ -1092,6 +1138,14 @@ public:
 				    old != model_->scores.end() && old->second != score)
 					if (auto e = elements_.find(keyOf(kSet, id)); e != elements_.end())
 						e->second.flashAt = t;
+		// Shown or hidden by Display Controls: the intro, or the outro then gone
+		if (!model_ ? !model->visible : model->visible != model_->visible) {
+			model_ = model;
+			if (!model->visible)
+				hide(t, animate);
+			else
+				show();
+		}
 		model_ = model;
 		if (rebuild) {
 			clearElements();
@@ -1414,17 +1468,43 @@ public:
 		}
 	}
 
-	void startIntro(double t)
+	/** Hidden, as a layout is: its intro backwards, then a fade; how long it takes */
+	double hide(double t, bool animate = true)
+	{
+		shown_ = false;
+		reshowAt_ = 0;
+		bool played = model_->intro && speed() > 0;
+		double out = animate ? startIntro(t, true) : 0;
+		page_ = Anim{1, 0, t + out, animate ? time(played ? 0.15 : 0.3) : 0};
+		return out + page_.duration;
+	}
+
+	/** Shown again, with the intro once the sets are painted */
+	void show()
+	{
+		shown_ = true;
+		reshowAt_ = 0;
+		page_ = Anim{};
+		introPending_ = true;
+	}
+
+	/** The intro, or the outro (it backwards); how long it takes */
+	double startIntro(double t, bool outro = false)
 	{
 		introPending_ = false;
-		if (speed() <= 0 || !model_->intro)
-			return;
+		outro_ = outro;
+		if (speed() <= 0 || !model_->intro) {
+			for (auto &[key, e] : elements_)
+				e.introAt = -1;
+			titleIntroAt_ = -1;
+			return 0;
+		}
 		std::vector<Element *> sets;
 		for (auto &[key, e] : elements_) {
 			if (e.kind == kSet)
 				sets.push_back(&e);
 			else if (e.kind == kLine || e.kind == kRound)
-				e.introAt = t + time(0.3);
+				e.introAt = t + time(outro ? 0 : 0.3);
 		}
 		// Round by round, top to bottom, or from what's in focus out
 		const Model &m = *model_;
@@ -1439,7 +1519,8 @@ public:
 		titleIntroAt_ = t;
 		double stagger = sets.empty() ? 0 : std::min(0.015, kStaggerTime / sets.size());
 		for (size_t i = 0; i < sets.size(); i++)
-			sets[i]->introAt = t + time(stagger * i);
+			sets[i]->introAt = t + time(stagger * (outro ? sets.size() - 1 - i : i));
+		return time(std::max(stagger * sets.size() + kSetIn, 0.6));
 	}
 
 	/** A picture, faded, and grayed when out of focus */
@@ -1568,6 +1649,7 @@ public:
 			if (e->introAt >= 0) {
 				double k = std::clamp((t - e->introAt) / time(e->kind == kSet ? kSetIn : kFadeTime),
 						      0.0, 1.0);
+				k = outro_ ? 1 - k : k;
 				double eased = 1 - (1 - k) * (1 - k);
 				alpha *= eased;
 				if (e->kind == kSet) {
@@ -1624,7 +1706,10 @@ public:
 		// Drawn once per frame, however many views show the source
 		if (!model_ || !effect_ || orderDirty_)
 			return;
-		double t = frame_;
+		double t = frame_, page = page_.at(t);
+		// Hidden by Display Controls
+		if (page <= 0.002)
+			return;
 
 		const Model &m = *model_;
 		uint32_t vw = m.width, vh = static_cast<uint32_t>(viewportHeight());
@@ -1693,7 +1778,7 @@ public:
 		// The page: the background, the title, the world under or over it, the caption
 		if (m.background >> 24) {
 			gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
-			float a = static_cast<float>(m.background >> 24) / 255;
+			float a = static_cast<float>(page * (m.background >> 24) / 255);
 			struct vec4 bg;
 			vec4_set(&bg, a * ((m.background >> 16) & 0xff) / 255, a * ((m.background >> 8) & 0xff) / 255,
 				 a * (m.background & 0xff) / 255, a);
@@ -1708,22 +1793,20 @@ public:
 		double top = m.titleBottom ? 0 : m.titleRoom();
 		Texture world{gs_texrender_get_texture(world_),
 			      {0, 0, static_cast<double>(vw), static_cast<double>(vh)}};
-		drawTexture(world, 0, top, 1, 1);
+		drawTexture(world, 0, top, 1, page);
 		// Dark edges, while something's in focus
 		if (double a = vignette_.at(t); a > 0.002)
 			drawShape(3, {0, 0, 1, 1}, {0, 0, static_cast<double>(m.width), static_cast<double>(m.height)},
-				  0, 0, 1, 0xff000000, a);
+				  0, 0, 1, 0xff000000, a * page);
 		if (m.showTitle) {
 			// Coming in with the intro: faded or slid in from its edge
-			double k = m.titleMotion == "none" || titleIntroAt_ < 0
-					   ? 1
-					   : easeOut(std::clamp((t - titleIntroAt_) / std::max(0.001, time(0.6)), 0.0,
-								1.0));
+			double p = std::clamp((t - titleIntroAt_) / std::max(0.001, time(0.6)), 0.0, 1.0);
+			double k = m.titleMotion == "none" || titleIntroAt_ < 0 ? 1 : easeOut(outro_ ? 1 - p : p);
 			double slide = m.titleMotion == "slide" ? (1 - k) * m.titleHeight() * (m.titleBottom ? 1 : -1)
 								: 0;
 			drawElement(elements_[keyOf(kTitle, "")], 0,
 				    (m.titleBottom ? m.height - m.titleHeight() : 0) + slide, m.titleScale,
-				    m.titleMotion == "none" ? 1 : k, t);
+				    (m.titleMotion == "none" ? 1 : k) * page, t);
 		}
 		const Element &label = elements_[keyOf(kLabel, "")];
 		const Texture &caption = t < labelSwap_ && label.old.tex ? label.old : label.tex;
@@ -1737,7 +1820,7 @@ public:
 			cx += m.caption.column == 0 ? -off : off;
 		else
 			cy += m.caption.row == 0 ? -off : off;
-		drawTexture(caption, cx, cy, 1, a);
+		drawTexture(caption, cx, cy, 1, a * page);
 		gs_technique_end_pass(tech);
 		gs_technique_end(tech);
 
@@ -1761,6 +1844,8 @@ private:
 	std::list<Job> busy_;
 	std::vector<Result> results_;
 	std::shared_ptr<const Model> pending_;
+	std::map<std::string, uint32_t> themeColors_;
+	std::atomic<int> replay_{0};
 
 	// The source's thread's
 	json lastInput_;
@@ -1778,6 +1863,10 @@ private:
 	std::vector<Element *> order_;
 	bool orderDirty_ = true;
 	bool introPending_ = false;
+	/** Not hidden by Display Controls; the intro playing backwards; the page's opacity; shown again then */
+	bool shown_ = true, outro_ = false;
+	Anim page_;
+	double reshowAt_ = 0;
 	double builtAt_ = 0;
 	gs_effect_t *effect_ = nullptr, *kawase_ = nullptr;
 	/** What's out of focus at half size, before it's blurred; the blur's levels: ¼, ⅛, then ¼ again */
@@ -1967,7 +2056,8 @@ bool applyLook(void *data, const char *values)
 	for (obs_data_item_t *item = obs_data_first(settings); item; obs_data_item_next(&item))
 		keys.push_back(obs_data_item_get_name(item));
 	for (const std::string &key : keys)
-		if (key != "instance" && key != "channel" && key != "width" && key != "height" && key != "ignore_focus")
+		if (key != "instance" && key != "channel" && key != "width" && key != "height" &&
+		    key != "ignore_focus" && key != "display")
 			obs_data_unset_user_value(settings, key.c_str());
 	// Kept alive for the loop: items() only refers to it
 	json look = json::parse(values);
@@ -2049,6 +2139,10 @@ obs_properties_t *getProperties(void *data)
 	for (const std::string &name : channels)
 		obs_property_list_add_string(channel, name.c_str(), name.c_str());
 	obs_property_set_long_description(channel, obs_module_text("HyperDrive.Layout.Channel.Help"));
+	obs_property_set_long_description(obs_properties_add_text(props, "display",
+								  obs_module_text("HyperDrive.Layout.Display"),
+								  OBS_TEXT_DEFAULT),
+					  text("Display.Help"));
 	obs_properties_add_bool(props, "ignore_focus", text("IgnoreFocus"));
 	obs_properties_add_int(props, "width", obs_module_text("HyperDrive.Layout.Width"), 1, 8192, 1);
 	obs_properties_add_int(props, "height", obs_module_text("HyperDrive.Layout.Height"), 1, 8192, 1);
@@ -2275,6 +2369,15 @@ obs_properties_t *getProperties(void *data)
 	addList(motion, "caption_motion", "CaptionMotion", {"fade", "slide"});
 	addList(motion, "title_motion", "TitleMotion", {"none", "fade", "slide"});
 	addList(motion, "score_flash", "ScoreFlash", {"none", "ring"});
+	if (data)
+		obs_property_set_long_description(obs_properties_add_button2(
+							  motion, "test_motion", text("TestMotion"),
+							  [](obs_properties_t *, obs_property_t *, void *source) {
+								  static_cast<Source *>(source)->replay(2);
+								  return false;
+							  },
+							  data),
+						  text("TestMotion.Help"));
 	group("motion", "Motion", motion);
 
 	obs_property_t *info = obs_properties_add_text(props, "info", text("Info"), OBS_TEXT_INFO);
@@ -2311,6 +2414,13 @@ void bracket_source_register()
 		static_cast<Source *>(data)->render();
 	};
 	obs_register_source(&info);
+}
+
+uint32_t bracket_source_theme_color(obs_source_t *source, const char *key)
+{
+	return source && !strcmp(obs_source_get_unversioned_id(source), kId)
+		       ? static_cast<Source *>(obs_obj_get_data(source))->themeColor(key)
+		       : 0;
 }
 
 void bracket_source_shutdown()

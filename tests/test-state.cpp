@@ -126,6 +126,11 @@ TEST(state_display)
 	CHECK(!display.folders["top_8"]);
 	CHECK(!display.allShown());
 	CHECK(!displayState(json::object()).known);
+	CHECK(display.shown("scoreboard", " Main ,"));
+	CHECK(!display.shown("top_8", ""));
+	display.groups["top 8"] = false;
+	CHECK(!display.shown("bracket_focus", "main,  TOP   8"));
+	CHECK(display.shown("bracket_focus", "other"));
 
 	auto folder = DisplayTarget::parse("folder:top_8");
 	CHECK(folder.has_value());

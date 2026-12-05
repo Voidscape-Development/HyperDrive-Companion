@@ -89,13 +89,15 @@ The `bracket_focus` layout, drawn natively: the bracket of a channel, zoomed to 
 Deck), the rest dimmed, with the outlines, the caption saying what's in focus and the title bar. It
 follows HyperDrive's layout theme (colors, font, corners, what's displayed, focus glow, zoom time
 and maximum zoom, animation speed), unless the source overrides it.
+Like the layout, it follows Display Controls: hiding the `bracket_focus` folder, or one of the
+source's **Display groups**, plays its intro backwards and fades it out; showing it plays the intro.
 
-OBS's properties show what picks the bracket (instance, channel, size). The rest is in the
+OBS's properties show what picks the bracket (instance, channel, display groups, size). The rest is in the
 **Bracket Focus editor**: **Open the editor** in the properties, or **Tools › HyperDrive Bracket
 Focus editor** for any of them. Its pages, in sections (Source, Bracket, Focus, Page, Motion), with a
 search across them (names, choices and keys), a live preview, each page's **Reset**, and presets: **Copy from** another Bracket Focus
-source, **Import…**/**Export…** a file (the instance and channel stay the source's). Changes show
-right away; **Revert** puts back what the source had when the editor opened.
+source, **Import…**/**Export…** a file (the instance, channel and display groups stay the source's). Changes show
+right away (changing the intro plays it; **Play the outro and intro** on the Motion page tests both); unset colors show the theme's; **Revert** puts back what the source had when the editor opened.
 
 | Option | |
 | - | - |

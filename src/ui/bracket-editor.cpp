@@ -52,6 +52,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <obs-frontend-api.h>
 #include <obs.hpp>
 
+#include "bracket/source.hpp"
 #include "style.hpp"
 #include "text.hpp"
 
@@ -61,7 +62,7 @@ using style::label;
 
 constexpr const char *kId = "hyperdrive_bracket_focus";
 // What copying, importing and resetting keep: which bracket the source shows, not how
-constexpr const char *kKept[] = {"instance", "channel"};
+constexpr const char *kKept[] = {"instance", "channel", "display"};
 
 // The side menu's icons: the source's own settings', then its groups'
 const std::pair<const char *, const char *> kIcons[] = {
@@ -606,11 +607,20 @@ QWidget *Editor::control(obs_property_t *p, obs_data_t *settings)
 		QToolButton *b = new QToolButton(box);
 		b->setObjectName(QStringLiteral("hdSwatch"));
 		b->setIconSize(QSize(24, 24));
-		auto show = [b, clear](const QColor &c) {
+		// Unset: the theme's color, as the source shows it
+		OBSSourceAutoRelease s = source();
+		uint32_t argb = optional ? bracket_source_theme_color(s, key.c_str()) : 0;
+		QColor theme = argb ? QColor::fromRgba(argb) : QColor();
+		auto show = [b, clear, theme](const QColor &c) {
 			bool none = clear && !c.alpha();
+			QColor shown = none ? theme : c;
 			b->setProperty("color", c);
-			b->setIcon(style::swatch(none ? QString() : c.name(QColor::HexArgb), 24));
-			b->setToolTip(none ? T("HyperDrive.BracketEditor.ThemeValue")
+			b->setProperty("shown", shown);
+			b->setIcon(style::swatch(shown.isValid() ? shown.name(QColor::HexArgb) : QString(), 24));
+			b->setToolTip(none ? T("HyperDrive.BracketEditor.ThemeValue") +
+						      (theme.isValid()
+							       ? QStringLiteral(" (%1)").arg(theme.name().toUpper())
+							       : QString())
 					   : c.name(QColor::HexArgb).toUpper());
 			if (clear)
 				clear->setVisible(!none);
@@ -638,8 +648,8 @@ QWidget *Editor::control(obs_property_t *p, obs_data_t *settings)
 		layout->addWidget(b);
 		// Shown as it's picked; cancelled, back to what it was
 		connect(b, &QToolButton::clicked, this, [this, b, alpha, set, name = q(obs_property_description(p))]() {
-			QColor was = b->property("color").value<QColor>();
-			QColorDialog dialog(was.alpha() || alpha ? was : QColor(Qt::white), this);
+			QColor was = b->property("color").value<QColor>(), shown = b->property("shown").value<QColor>();
+			QColorDialog dialog(shown.isValid() ? shown : QColor(Qt::white), this);
 			dialog.setWindowTitle(name);
 			dialog.setOption(QColorDialog::ShowAlphaChannel, alpha);
 			connect(&dialog, &QColorDialog::currentColorChanged, this, set);
