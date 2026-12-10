@@ -134,6 +134,18 @@ jobs:
           notarizationUser: ${{ secrets.MACOS_NOTARIZATION_USERNAME }}
           notarizationPassword: ${{ secrets.MACOS_NOTARIZATION_PASSWORD }}
 
+      # The HyperDrive Stream Deck plugin, which the companion offers to install
+      # (src/streamdeck-installer.cpp); the release is pinned in buildspec.json
+      - name: Bundle Stream Deck Plugin 🎛️
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          : Bundle Stream Deck Plugin 🎛️
+          read -r repo release <<< "$(jq -r '.streamDeckPlugin | "\(.repository) \(.release)"' buildspec.json)"
+          gh release download "${release}" -R "${repo}" -p HyperDrive.streamDeckPlugin -D data --clobber \
+            || echo "::warning::No HyperDrive.streamDeckPlugin in ${repo} ${release}, building without it"
+
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin
         with:
@@ -276,6 +288,18 @@ jobs:
 
           "pluginName=${ProductName}" >> $env:GITHUB_OUTPUT
           "pluginVersion=${ProductVersion}" >> $env:GITHUB_OUTPUT
+
+      # The HyperDrive Stream Deck plugin, which the companion offers to install
+      # (src/streamdeck-installer.cpp); the release is pinned in buildspec.json
+      - name: Bundle Stream Deck Plugin 🎛️
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          : Bundle Stream Deck Plugin 🎛️
+          read -r repo release <<< "$(jq -r '.streamDeckPlugin | "\(.repository) \(.release)"' buildspec.json)"
+          gh release download "${release}" -R "${repo}" -p HyperDrive.streamDeckPlugin -D data --clobber \
+            || echo "::warning::No HyperDrive.streamDeckPlugin in ${repo} ${release}, building without it"
 
       - name: Build Plugin 🧱
         uses: ./.github/actions/build-plugin

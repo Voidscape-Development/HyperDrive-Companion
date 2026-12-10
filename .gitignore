@@ -18,6 +18,9 @@
 !README.md
 !manifest.json
 
+# Exclude the Stream Deck plugin CI bundles from HyperDrive
+/data/*.streamDeckPlugin
+
 # Exclude lock files
 *.lock.json
 
