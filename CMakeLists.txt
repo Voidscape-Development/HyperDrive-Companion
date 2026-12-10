@@ -85,6 +85,8 @@ target_sources(
     src/net/hyperdrive-client.cpp
     src/net/hyperdrive-client.hpp
     src/plugin-main.cpp
+    src/streamdeck-installer.cpp
+    src/streamdeck-installer.hpp
     src/text.hpp
     src/ui/bracket-editor.cpp
     src/ui/bracket-editor.hpp

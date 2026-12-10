@@ -31,6 +31,10 @@
             }
         }
     },
+    "streamDeckPlugin": {
+        "repository": "Voidscape-Development/HyperDrive",
+        "release": "latest-build"
+    },
     "platformConfig": {
         "macos": {
             "bundleId": "dev.voidscape.hyperdrive-companion"

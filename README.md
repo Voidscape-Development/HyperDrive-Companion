@@ -214,6 +214,21 @@ instance in the dock). The **Automation hotkey** ones trigger rules.
 The rules, their groups, the hotkeys' instance and scoreboard and the keys are saved with the scene
 collection. The instances are saved for all of them.
 
+### Stream Deck plugin
+
+On Windows and macOS, the companion comes with HyperDrive's Stream Deck plugin. When OBS starts
+and Stream Deck is installed without it, the companion offers to install it; saying no is
+remembered. **Tools › Install HyperDrive Stream Deck plugin** installs or updates it at any time.
+
+CI downloads `HyperDrive.streamDeckPlugin` into `data/` from the HyperDrive release named in
+`buildspec.json` (`streamDeckPlugin.release`, `latest-build` until HyperDrive has a versioned
+release). Local builds have none, so neither the offer nor the menu item appears; to try them, put
+the file in `data/` before configuring:
+
+```sh
+gh release download latest-build -R Voidscape-Development/HyperDrive -p HyperDrive.streamDeckPlugin -D data
+```
+
 ## How it works
 
 The plugin keeps one connection to each HyperDrive instance's web server, as the layouts and the
