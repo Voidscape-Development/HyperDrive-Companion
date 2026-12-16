@@ -112,4 +112,5 @@ private:
 	QComboBox *bracketChannel_ = nullptr;
 	QLabel *bracketInfo_ = nullptr;
 	QListWidget *displayList_ = nullptr;
+	QComboBox *theme_ = nullptr;
 };

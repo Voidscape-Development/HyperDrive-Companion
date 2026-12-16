@@ -111,6 +111,7 @@ enum class ActionKind {
 	StartRecording,
 	StopRecording,
 	SaveReplay,
+	LayoutTheme,
 	Count
 };
 
@@ -137,7 +138,8 @@ struct Condition {
  * What target and value mean, by kind: SwitchScene (scene), Show/HideLayouts
  * ("all", "folder:x", "group:x", several joined by '|'), Show/HideSource (source, scene or "" for
  * the one live), ToggleFilter (source, filter), Command (a NamedCommand id,
- * scoreboard or "" for the event's), Wait (-, milliseconds).
+ * scoreboard or "" for the event's), Wait (-, milliseconds),
+ * LayoutTheme (a theme's id, or "next" / "previous").
  */
 struct Action {
 	ActionKind kind = ActionKind::SwitchScene;

@@ -239,6 +239,11 @@ Request set(Mode mode, const std::string &channel, int sb, int tourInterval)
 
 } // namespace bracketFocus
 
+Request layoutTheme(const std::string &theme)
+{
+	return {"/layout-theme/" + urlEncode(theme)};
+}
+
 Request layouts()
 {
 	return {"/layouts"};
@@ -373,6 +378,14 @@ const std::vector<NamedCommand> &namedCommands()
 		{"bracket.follow", "HyperDrive.Hotkey.BracketFollow",
 		 [](int sb) {
 			 return bracketFocus::set(BF::Follow, "main", sb);
+		 }},
+		{"theme.next", "HyperDrive.Hotkey.ThemeNext",
+		 [](int) {
+			 return layoutTheme("next");
+		 }},
+		{"theme.previous", "HyperDrive.Hotkey.ThemePrevious",
+		 [](int) {
+			 return layoutTheme("previous");
 		 }},
 	};
 	return all;

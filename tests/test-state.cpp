@@ -167,6 +167,16 @@ TEST(state_strike_and_bracket)
 	CHECK_EQ(bracketFocusLabel(state, "TV 1"), "");
 }
 
+TEST(state_layout_themes)
+{
+	json state = json::parse(
+		R"({"layout_theme": {"id": "builtin:daytime", "themes": [{"id": "default", "name": "Default"}, {"id": "builtin:daytime", "name": "Daytime"}]}})");
+	CHECK_EQ(activeLayoutTheme(state), "builtin:daytime");
+	CHECK(layoutThemes(state).size() == 2);
+	CHECK_EQ(layoutThemes(state)[1].second, "Daytime");
+	CHECK(layoutThemes(json::object()).empty());
+}
+
 TEST(delta_values_and_removals)
 {
 	json state = sampleState();

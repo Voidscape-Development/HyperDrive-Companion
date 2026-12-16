@@ -140,6 +140,13 @@ struct DisplayTarget {
 	std::string toString() const;
 };
 
+// Layout themes
+
+/** Every layout theme as {id, name}, as HyperDrive lists them */
+std::vector<std::pair<std::string, std::string>> layoutThemes(const json &state);
+/** The id of the theme in use, or "" */
+std::string activeLayoutTheme(const json &state);
+
 // Games
 
 /** The game picked in HyperDrive (its codename), or "" */

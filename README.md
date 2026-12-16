@@ -16,7 +16,7 @@ scenes to what happens in HyperDrive:
 - **Automation**: rules of *when* something happens (a set is won, match point, the stage is
   picked, the game changes, a scene goes live, the stream starts, a hotkey…), *only if* some conditions hold, *then*
   actions in order: switch scenes, show or hide layouts with their animations, show or hide
-  sources, run any HyperDrive command, record, save the replay buffer, wait. In groups you turn on
+  sources, switch the layout theme, run any HyperDrive command, record, save the replay buffer, wait. In groups you turn on
   and off together.
 - **Hotkeys** for everything the dock does.
 
@@ -53,7 +53,7 @@ connection status under it. Its tabs:
 | Crew | The crew battle: each team's stocks or games, the active player (pick one), score/undo, next player and resets |
 | Strike | The stage strike: undo, redo, restart, who won rock-paper-scissors and who won the game |
 | Bracket | The bracket focus of a channel: previous/next round, whole bracket, follow the scoreboard, tour |
-| Display | Every layout folder and group HyperDrive knows: uncheck one to play its hide animation, check it to show it again |
+| Display | The layout theme in use (pick one to switch every layout to it), and every layout folder and group HyperDrive knows: uncheck one to play its hide animation, check it to show it again |
 
 When HyperDrive refuses a command (e.g. nothing to undo), the dock says so for a moment. You can
 turn that off in the settings. The bottom says how many automation rules are armed and what the
@@ -191,7 +191,8 @@ In **Tools › HyperDrive Companion › Automation**, each rule is:
 | Show / hide layouts | `all`, `folder:<layout folder>` or `group:<group>`, one or several (**+**), with their animations, as with HyperDrive's Display Controls |
 | Show / hide a source | In a scene, or the one live |
 | Turn a filter on/off | A source's filter |
-| HyperDrive command | Anything the hotkeys do (scores, swap, resets, load the next set, stage strike, crew battle, Display Controls, bracket focus), on the event's scoreboard or a given one |
+| HyperDrive command | Anything the hotkeys do (scores, swap, resets, load the next set, stage strike, crew battle, Display Controls, bracket focus, next/previous layout theme), on the event's scoreboard or a given one |
+| Use a layout theme | A theme of HyperDrive's, or the next or previous one, for every layout |
 | Wait | Before the next action |
 | Start / stop recording, save the replay buffer | |
 

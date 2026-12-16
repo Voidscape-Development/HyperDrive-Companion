@@ -446,6 +446,22 @@ std::vector<DisplayTarget> DisplayTarget::parseList(const std::string &value)
 	return targets;
 }
 
+std::vector<std::pair<std::string, std::string>> layoutThemes(const json &state)
+{
+	std::vector<std::pair<std::string, std::string>> list;
+	const json *themes = get(state, "layout_theme.themes");
+	if (themes && themes->is_array())
+		for (const json &theme : *themes)
+			if (theme.is_object())
+				list.emplace_back(text(get(theme, "id")), text(get(theme, "name")));
+	return list;
+}
+
+std::string activeLayoutTheme(const json &state)
+{
+	return text(get(state, "layout_theme.id"));
+}
+
 std::string currentGame(const json &state)
 {
 	return text(get(state, "game.codename"));

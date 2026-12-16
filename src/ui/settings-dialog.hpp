@@ -139,4 +139,6 @@ private:
 	QStringList channels_;
 	/** HyperDrive's games: {name, codename} */
 	QList<QPair<QString, QString>> games_;
+	/** HyperDrive's layout themes: {name, id}, after next and previous */
+	QList<QPair<QString, QString>> themes_;
 };

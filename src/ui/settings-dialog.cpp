@@ -940,6 +940,9 @@ void SettingsDialog::buildEditor()
 			row->addWidget(filter, 1);
 			break;
 		}
+		case K::LayoutTheme:
+			row->addWidget(choice(themes_, a.target.empty() ? "next" : a.target, true, target), 2);
+			break;
 		case K::Command:
 			row->addWidget(choice(commands, a.target, false, target), 1);
 			row->addWidget(choice(boards, a.value, false, value), 1);
@@ -1369,6 +1372,12 @@ void SettingsDialog::load()
 		channels_.clear();
 		for (const std::string &channel : hd::bracketChannels(state))
 			channels_ << q(channel);
+	});
+	themes_ = {qMakePair(T("HyperDrive.Automation.NextTheme"), QStringLiteral("next")),
+		   qMakePair(T("HyperDrive.Automation.PreviousTheme"), QStringLiteral("previous"))};
+	companion->hyperdrive()->client->withState([&](const nlohmann::json &state) {
+		for (const auto &[id, name] : hd::layoutThemes(state))
+			themes_ << qMakePair(q(name), q(id));
 	});
 	games_.clear();
 	std::string game, gameName;

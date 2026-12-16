@@ -70,7 +70,7 @@ const char *const kConditions[] = {"scene_is",           "scene_is_not", "best_o
 				   "instance_connected", "game_is",      "game_is_not"};
 const char *const kActions[] = {"switch_scene",    "show_layouts",   "hide_layouts", "show_source",
 				"hide_source",     "toggle_filter",  "command",      "wait",
-				"start_recording", "stop_recording", "save_replay"};
+				"start_recording", "stop_recording", "save_replay",  "layout_theme"};
 static_assert(std::size(kTriggers) == static_cast<size_t>(TriggerKind::Count));
 static_assert(std::size(kConditions) == static_cast<size_t>(ConditionKind::Count));
 static_assert(std::size(kActions) == static_cast<size_t>(ActionKind::Count));
