@@ -88,6 +88,8 @@ TEST(commands_named)
 {
 	CHECK(namedCommand("team1.scoreup", 2)->path == "/scoreboard2-team1-scoreup");
 	CHECK(!namedCommand("nope", 1));
+	CHECK(namedCommand("theme.next", 1)->path == "/layout-theme/next");
+	CHECK_EQ(layoutTheme("builtin:clean minimal").path, "/layout-theme/builtin%3Aclean%20minimal");
 	// Unique ids (they're the hotkeys' names)
 	for (size_t i = 0; i < namedCommands().size(); i++)
 		for (size_t j = i + 1; j < namedCommands().size(); j++)

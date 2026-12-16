@@ -511,6 +511,9 @@ void Companion::runAction(const hd::Action &a, const std::string &instance, int 
 	case K::SaveReplay:
 		obs_frontend_replay_buffer_save();
 		break;
+	case K::LayoutTheme:
+		command(hd::layoutTheme(a.target.empty() ? "next" : a.target), instance);
+		break;
 	case K::Wait:
 	case K::Count:
 		break;

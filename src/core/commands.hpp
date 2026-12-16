@@ -96,6 +96,9 @@ enum class Mode { All, NextRound, PreviousRound, Follow, Tour };
 Request set(Mode mode, const std::string &channel = "main", int scoreboard = 1, int tourInterval = 0);
 } // namespace bracketFocus
 
+/** Uses a layout theme, by its id or name, or "next" / "previous" */
+Request layoutTheme(const std::string &theme);
+
 /** A command picked by its id (the hotkeys, the automation), for a scoreboard */
 struct NamedCommand {
 	/** "team1.scoreup": its hotkey is "hyperdrive.team1.scoreup" */

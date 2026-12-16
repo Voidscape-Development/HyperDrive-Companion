@@ -468,6 +468,13 @@ QWidget *HyperDriveDock::buildDisplayTab()
 {
 	QWidget *tab = new QWidget(this);
 	QVBoxLayout *layout = new QVBoxLayout(tab);
+	QFormLayout *form = new QFormLayout();
+	theme_ = new QComboBox(tab);
+	theme_->setToolTip(T("HyperDrive.Dock.Theme.Tip"));
+	connect(theme_, &QComboBox::activated, this,
+		[this](int i) { send(hd::layoutTheme(theme_->itemData(i).toString().toStdString())); });
+	form->addRow(T("HyperDrive.Dock.Theme"), theme_);
+	layout->addLayout(form);
 	displayList_ = new QListWidget(tab);
 	displayList_->setToolTip(T("HyperDrive.Dock.Display.Tip"));
 	connect(displayList_, &QListWidget::itemChanged, this, [this](QListWidgetItem *item) {
@@ -702,6 +709,22 @@ void HyperDriveDock::refreshBracket(const json &state)
 
 void HyperDriveDock::refreshDisplay(const json &state)
 {
+	{
+		QSignalBlocker blockTheme(theme_);
+		auto themes = hd::layoutThemes(state);
+		// Rebuilt only when the themes change, so an open list stays open
+		bool same = theme_->count() == static_cast<int>(themes.size());
+		for (int i = 0; same && i < theme_->count(); i++)
+			same = theme_->itemData(i).toString() == q(themes[static_cast<size_t>(i)].first) &&
+			       theme_->itemText(i) == q(themes[static_cast<size_t>(i)].second);
+		if (!same) {
+			theme_->clear();
+			for (const auto &[id, name] : themes)
+				theme_->addItem(q(name), q(id));
+		}
+		theme_->setCurrentIndex(theme_->findData(q(hd::activeLayoutTheme(state))));
+		theme_->setEnabled(theme_->count() > 0);
+	}
 	hd::DisplayState display = hd::displayState(state);
 	QSignalBlocker block(displayList_);
 
