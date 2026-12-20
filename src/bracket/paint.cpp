@@ -501,10 +501,13 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 			QPainterPath clip;
 			clip.addRoundedRect(row, radius, radius);
 			q.setClipPath(clip, Qt::IntersectClip);
+			// The characters played in the set (singles), or the player's own
+			const json played = singles && !at(slot, "character").empty() ? json{{"player", {{"1", slot}}}}
+										      : json();
 			if (t.character && !team.is_null())
 				drawCharacters(q,
 					       QRectF(row.x() + row.width() * 0.45, row.y(), row.width() * 0.55, kRowH),
-					       team, singles);
+					       played.is_null() ? team : played, singles);
 
 			// The score on its side, then the avatars from the left and the flags and sponsor from the right
 			double x = row.x() + left, right = row.right();
