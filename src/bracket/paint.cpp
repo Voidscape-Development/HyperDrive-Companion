@@ -214,6 +214,8 @@ struct Run {
 	QString text;
 	QFont font;
 	QColor color;
+	/** Without the faint outline, whatever the theme's */
+	bool plain = false;
 };
 
 double widthOf(const std::vector<Run> &runs)
@@ -250,7 +252,7 @@ void drawRuns(QPainter &p, const Theme &theme, const QRectF &r, const std::vecto
 		f.setCapitalization(QFont::MixedCase);
 		QPainterPath path;
 		path.addText(pen, baseline, f, shown);
-		if (theme.textOutline) {
+		if (theme.textOutline && !run.plain) {
 			QColor outline(255 - run.color.red(), 255 - run.color.green(), 255 - run.color.blue(),
 				       static_cast<int>(0.15 * run.color.alpha()));
 			p.strokePath(path, QPen(outline, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -575,7 +577,7 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 			if (singles && !str(player, "name").empty()) {
 				if (!str(player, "team").empty() && st.sponsorTag != "hidden")
 					runs.push_back({qs(str(player, "team") + st.separator), f,
-							qcolor(st.sponsorTag == "text" ? t.text : t.accent)});
+							qcolor(st.sponsorTag == "text" ? t.text : t.accent), true});
 				runs.push_back({qs(str(player, "name")), f, nameColor});
 			} else if (!team.is_null()) {
 				std::string teamName = str(team, "name");
