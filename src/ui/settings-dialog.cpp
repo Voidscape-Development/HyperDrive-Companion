@@ -747,7 +747,13 @@ void SettingsDialog::buildEditor()
 		fieldCount++;
 	};
 	field(T("HyperDrive.Instance"), choice(instanceItems(T("HyperDrive.Automation.AnyInstance")), r->instance,
-					       false, [this](const std::string &v) { rule()->instance = v; }));
+					       false, [this](const std::string &v) {
+						       // Its layouts are the ones a step can pick
+						       if (rule()->instance != v) {
+							       rule()->instance = v;
+							       later([this]() { buildEditor(); });
+						       }
+					       }));
 	if (hd::triggerHasScoreboard(r->trigger)) {
 		Items boards{qMakePair(T("HyperDrive.Settings.AnyScoreboard"), QStringLiteral("0"))};
 		for (int n = 1; n <= std::max(4, r->scoreboard); n++)
@@ -867,6 +873,12 @@ void SettingsDialog::buildEditor()
 	Items boards{qMakePair(T("HyperDrive.Automation.EventScoreboard"), QString())};
 	for (int n = 1; n <= 4; n++)
 		boards << qMakePair(T("HyperDrive.Dock.ScoreboardN").arg(n), QString::number(n));
+	// The layouts of the rule's instance: {"folder › page", path}
+	Items layoutPages;
+	if (Companion *companion = Companion::instance())
+		for (const hd::LayoutFolder &folder : companion->layouts(r->instance))
+			for (const hd::LayoutPage &page : folder.pages)
+				layoutPages << qMakePair(q(folder.folder + " › " + page.name), q(page.path));
 	for (size_t i = 0; i < r->actions.size(); i++) {
 		const hd::Action &a = r->actions[i];
 		QHBoxLayout *row = new QHBoxLayout();
@@ -945,7 +957,7 @@ void SettingsDialog::buildEditor()
 			break;
 		case K::SetLayout:
 			row->addWidget(choice(named(layoutSources_), a.target, true, target), 1);
-			row->addWidget(choice(layoutPages_, a.value, true, value), 1);
+			row->addWidget(choice(layoutPages, a.value, true, value), 1);
 			break;
 		case K::Command:
 			row->addWidget(choice(commands, a.target, false, target), 1);
@@ -1388,10 +1400,6 @@ void SettingsDialog::load()
 			themes_ << qMakePair(q(name), q(id));
 	});
 	layoutSources_.sort(Qt::CaseInsensitive);
-	layoutPages_.clear();
-	for (const hd::LayoutFolder &folder : companion->layouts())
-		for (const hd::LayoutPage &page : folder.pages)
-			layoutPages_ << qMakePair(q(folder.folder + " › " + page.name), q(page.path));
 	games_.clear();
 	std::string game, gameName;
 	companion->hyperdrive()->client->withState([&](const nlohmann::json &state) {
