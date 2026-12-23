@@ -49,6 +49,9 @@ std::vector<LayoutFolder> parseLayouts(const nlohmann::json &json);
 /** The layouts in a HyperDrive folder (the one with layout/ in it) */
 std::vector<LayoutFolder> scanLayouts(const std::string &hyperdriveDir);
 
+/** The folder a page is in ("layout/<folder>/<page>.html"), or "" */
+std::string layoutFolderOf(const std::string &page);
+
 struct LayoutOptions {
 	/** ?scoreboardNumber=, left out for 1 */
 	int scoreboard = 1;

@@ -112,6 +112,7 @@ enum class ActionKind {
 	StopRecording,
 	SaveReplay,
 	LayoutTheme,
+	SetLayout,
 	Count
 };
 
@@ -139,7 +140,8 @@ struct Condition {
  * ("all", "folder:x", "group:x", several joined by '|'), Show/HideSource (source, scene or "" for
  * the one live), ToggleFilter (source, filter), Command (a NamedCommand id,
  * scoreboard or "" for the event's), Wait (-, milliseconds),
- * LayoutTheme (a theme's id, or "next" / "previous").
+ * LayoutTheme (a theme's id, or "next" / "previous"), SetLayout (a HyperDrive
+ * Layout source, the page's path: "layout/<folder>/<page>.html").
  */
 struct Action {
 	ActionKind kind = ActionKind::SwitchScene;

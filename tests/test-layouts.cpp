@@ -73,6 +73,13 @@ TEST(layouts_scan)
 	fs::remove_all(root);
 }
 
+TEST(layouts_folder_of)
+{
+	CHECK_EQ(layoutFolderOf("layout/scoreboard/arms.html"), "scoreboard");
+	CHECK_EQ(layoutFolderOf("layout/index.html"), "");
+	CHECK_EQ(layoutFolderOf("other/scoreboard/index.html"), "");
+}
+
 TEST(layouts_url)
 {
 	LayoutOptions options;

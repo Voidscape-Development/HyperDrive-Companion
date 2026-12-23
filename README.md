@@ -16,7 +16,7 @@ scenes to what happens in HyperDrive:
 - **Automation**: rules of *when* something happens (a set is won, match point, the stage is
   picked, the game changes, a scene goes live, the stream starts, a hotkey…), *only if* some conditions hold, *then*
   actions in order: switch scenes, show or hide layouts with their animations, show or hide
-  sources, switch the layout theme, run any HyperDrive command, record, save the replay buffer, wait. In groups you turn on
+  sources, switch the layout theme, change a layout source's layout, run any HyperDrive command, record, save the replay buffer, wait. In groups you turn on
   and off together.
 - **Hotkeys** for everything the dock does.
 
@@ -193,6 +193,7 @@ In **Tools › HyperDrive Companion › Automation**, each rule is:
 | Turn a filter on/off | A source's filter |
 | HyperDrive command | Anything the hotkeys do (scores, swap, resets, load the next set, stage strike, crew battle, Display Controls, bracket focus, next/previous layout theme), on the event's scoreboard or a given one |
 | Use a layout theme | A theme of HyperDrive's, or the next or previous one, for every layout |
+| Change a layout source's layout | A **HyperDrive Layout** source, and the layout page it shows from then on: another page of its layout (a variant), or another layout. With **The game changes**, a layout per game |
 | Wait | Before the next action |
 | Start / stop recording, save the replay buffer | |
 

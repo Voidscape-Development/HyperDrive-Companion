@@ -76,16 +76,6 @@ std::string previewUrl(obs_data_t *settings)
 	return "";
 }
 
-/** The folder a page is in: "layout/<folder>/<page>.html" */
-std::string folderOf(const std::string &page)
-{
-	const std::string prefix = "layout/";
-	if (page.compare(0, prefix.size(), prefix) != 0)
-		return "";
-	size_t slash = page.find('/', prefix.size());
-	return slash == std::string::npos ? "" : page.substr(prefix.size(), slash - prefix.size());
-}
-
 void fillPages(obs_properties_t *props, obs_data_t *settings)
 {
 	obs_property_t *list = obs_properties_get(props, "page");
@@ -138,7 +128,7 @@ bool folderModified(obs_properties_t *props, obs_property_t *, obs_data_t *setti
 {
 	std::string folder = obs_data_get_string(settings, "folder");
 	std::string page = obs_data_get_string(settings, "page");
-	if (folderOf(page) != folder) {
+	if (hd::layoutFolderOf(page) != folder) {
 		// The folder's first page, preferably its index
 		std::string first;
 		if (Companion *companion = Companion::instance()) {

@@ -943,6 +943,10 @@ void SettingsDialog::buildEditor()
 		case K::LayoutTheme:
 			row->addWidget(choice(themes_, a.target.empty() ? "next" : a.target, true, target), 2);
 			break;
+		case K::SetLayout:
+			row->addWidget(choice(named(layoutSources_), a.target, true, target), 1);
+			row->addWidget(choice(layoutPages_, a.value, true, value), 1);
+			break;
 		case K::Command:
 			row->addWidget(choice(commands, a.target, false, target), 1);
 			row->addWidget(choice(boards, a.value, false, value), 1);
@@ -1358,12 +1362,16 @@ void SettingsDialog::load()
 	for (const std::string &scene : Companion::sceneNames())
 		scenes_ << q(scene);
 	sources_.clear();
+	layoutSources_.clear();
 	obs_enum_sources(
-		[](void *list, obs_source_t *source) {
-			static_cast<QStringList *>(list)->append(QString::fromUtf8(obs_source_get_name(source)));
+		[](void *self, obs_source_t *source) {
+			SettingsDialog *dialog = static_cast<SettingsDialog *>(self);
+			dialog->sources_ << QString::fromUtf8(obs_source_get_name(source));
+			if (strcmp(obs_source_get_unversioned_id(source), "hyperdrive_layout") == 0)
+				dialog->layoutSources_ << dialog->sources_.last();
 			return true;
 		},
-		&sources_);
+		this);
 	sources_.sort(Qt::CaseInsensitive);
 	displayTargets_ = QStringList{QStringLiteral("all")};
 	hd::DisplayState display;
@@ -1379,6 +1387,11 @@ void SettingsDialog::load()
 		for (const auto &[id, name] : hd::layoutThemes(state))
 			themes_ << qMakePair(q(name), q(id));
 	});
+	layoutSources_.sort(Qt::CaseInsensitive);
+	layoutPages_.clear();
+	for (const hd::LayoutFolder &folder : companion->layouts())
+		for (const hd::LayoutPage &page : folder.pages)
+			layoutPages_ << qMakePair(q(folder.folder + " › " + page.name), q(page.path));
 	games_.clear();
 	std::string game, gameName;
 	companion->hyperdrive()->client->withState([&](const nlohmann::json &state) {
