@@ -141,4 +141,6 @@ private:
 	QList<QPair<QString, QString>> games_;
 	/** HyperDrive's layout themes: {name, id}, after next and previous */
 	QList<QPair<QString, QString>> themes_;
+	/** The HyperDrive Layout sources */
+	QStringList layoutSources_;
 };

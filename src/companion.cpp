@@ -514,6 +514,22 @@ void Companion::runAction(const hd::Action &a, const std::string &instance, int 
 	case K::LayoutTheme:
 		command(hd::layoutTheme(a.target.empty() ? "next" : a.target), instance);
 		break;
+	case K::SetLayout: {
+		obs_source_t *source = obs_get_source_by_name(a.target.c_str());
+		if (source && strcmp(obs_source_get_unversioned_id(source), "hyperdrive_layout") == 0 &&
+		    !a.value.empty()) {
+			obs_data_t *settings = obs_data_create();
+			obs_data_set_string(settings, "folder", hd::layoutFolderOf(a.value).c_str());
+			obs_data_set_string(settings, "page", a.value.c_str());
+			obs_source_update(source, settings);
+			obs_data_release(settings);
+		} else {
+			obs_log(LOG_WARNING, "No HyperDrive Layout source \"%s\" to show \"%s\"", a.target.c_str(),
+				a.value.c_str());
+		}
+		obs_source_release(source);
+		break;
+	}
 	case K::Wait:
 	case K::Count:
 		break;

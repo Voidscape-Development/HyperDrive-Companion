@@ -135,6 +135,15 @@ std::vector<LayoutFolder> scanLayouts(const std::string &hyperdriveDir)
 	return folders;
 }
 
+std::string layoutFolderOf(const std::string &page)
+{
+	const std::string prefix = "layout/";
+	if (page.compare(0, prefix.size(), prefix) != 0)
+		return "";
+	size_t slash = page.find('/', prefix.size());
+	return slash == std::string::npos ? "" : page.substr(prefix.size(), slash - prefix.size());
+}
+
 std::string layoutUrl(const std::string &baseUrl, const std::string &path, const LayoutOptions &options)
 {
 	std::string url = baseUrl + "/" + encodePath(path);

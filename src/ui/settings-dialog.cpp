@@ -867,6 +867,15 @@ void SettingsDialog::buildEditor()
 	Items boards{qMakePair(T("HyperDrive.Automation.EventScoreboard"), QString())};
 	for (int n = 1; n <= 4; n++)
 		boards << qMakePair(T("HyperDrive.Dock.ScoreboardN").arg(n), QString::number(n));
+	// The instance a HyperDrive Layout source shows ("": the default, also when there's no such source)
+	auto instanceOf = [](const std::string &source) {
+		obs_source_t *s = obs_get_source_by_name(source.c_str());
+		obs_data_t *settings = s ? obs_source_get_settings(s) : nullptr;
+		std::string instance = settings ? obs_data_get_string(settings, "instance") : "";
+		obs_data_release(settings);
+		obs_source_release(s);
+		return instance;
+	};
 	for (size_t i = 0; i < r->actions.size(); i++) {
 		const hd::Action &a = r->actions[i];
 		QHBoxLayout *row = new QHBoxLayout();
@@ -943,6 +952,27 @@ void SettingsDialog::buildEditor()
 		case K::LayoutTheme:
 			row->addWidget(choice(themes_, a.target.empty() ? "next" : a.target, true, target), 2);
 			break;
+		case K::SetLayout: {
+			// The layouts of the source's instance: {"folder › page", path}
+			Items pages;
+			row->addWidget(choice(named(layoutSources_), a.target, true,
+					      [this, i, edited, instanceOf](const std::string &v) {
+						      std::string &t = rule()->actions[i].target;
+						      // Another instance's source: its layouts are listed
+						      bool relist = instanceOf(v) != instanceOf(t);
+						      t = v;
+						      edited();
+						      if (relist)
+							      later([this]() { buildEditor(); });
+					      }),
+				       1);
+			if (Companion *companion = Companion::instance())
+				for (const hd::LayoutFolder &folder : companion->layouts(instanceOf(a.target)))
+					for (const hd::LayoutPage &page : folder.pages)
+						pages << qMakePair(q(folder.folder + " › " + page.name), q(page.path));
+			row->addWidget(choice(pages, a.value, true, value), 1);
+			break;
+		}
 		case K::Command:
 			row->addWidget(choice(commands, a.target, false, target), 1);
 			row->addWidget(choice(boards, a.value, false, value), 1);
@@ -1358,12 +1388,16 @@ void SettingsDialog::load()
 	for (const std::string &scene : Companion::sceneNames())
 		scenes_ << q(scene);
 	sources_.clear();
+	layoutSources_.clear();
 	obs_enum_sources(
-		[](void *list, obs_source_t *source) {
-			static_cast<QStringList *>(list)->append(QString::fromUtf8(obs_source_get_name(source)));
+		[](void *self, obs_source_t *source) {
+			SettingsDialog *dialog = static_cast<SettingsDialog *>(self);
+			dialog->sources_ << QString::fromUtf8(obs_source_get_name(source));
+			if (strcmp(obs_source_get_unversioned_id(source), "hyperdrive_layout") == 0)
+				dialog->layoutSources_ << dialog->sources_.last();
 			return true;
 		},
-		&sources_);
+		this);
 	sources_.sort(Qt::CaseInsensitive);
 	displayTargets_ = QStringList{QStringLiteral("all")};
 	hd::DisplayState display;
@@ -1379,6 +1413,7 @@ void SettingsDialog::load()
 		for (const auto &[id, name] : hd::layoutThemes(state))
 			themes_ << qMakePair(q(name), q(id));
 	});
+	layoutSources_.sort(Qt::CaseInsensitive);
 	games_.clear();
 	std::string game, gameName;
 	companion->hyperdrive()->client->withState([&](const nlohmann::json &state) {
