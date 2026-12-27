@@ -118,6 +118,70 @@ TEST(theme_defaults_and_values)
 	CHECK_EQ(t.speed, 0.0);
 }
 
+TEST(theme_bracket_focus_section_and_gradients)
+{
+	// Unset: the layout as made
+	Theme t = parseTheme(nullptr);
+	CHECK_EQ(t.style.loserFade, 0.4);
+	CHECK_EQ(t.captionPosition, std::string("bottom_center"));
+	CHECK_EQ(t.padding, 60.0);
+	CHECK(!t.backgroundFill.gradient);
+
+	json theme = json::parse(R"({"values": {
+		"general": {"apply_colors": true, "background": {"color": "#000000", "color2": "#ffffff", "gradient": true,
+		            "direction": "to bottom right", "position": 25}},
+		"bracket_focus": {"loser_fade": 60, "loser_mark": "strike", "score_side": "left", "score_size": 150,
+		            "sponsor_separator": "|", "long_names": "ellipsis", "seed_side": "right", "name_weight": "normal",
+		            "winners_custom": false, "winners_color": "#ff0000", "losers_custom": true,
+		            "losers_color": "#00ff00", "line_width": 8, "pending_dashed": true, "round_corners_custom": false,
+		            "round_corners": 20, "round_accent": "outline", "standings_columns": "name,rank",
+		            "caption_position": "top_right", "caption_opacity": 50, "caption_text_custom": true,
+		            "caption_text_fill": "#0000ff", "name_text_custom": true,
+		            "name_text_fill": {"color": "#00ffff", "color2": "#ff00ff", "gradient": true},
+		            "score_text_fill": {"color": "#ff0000"}, "focus_padding": 100, "min_zoom": 80, "easing": "linear"}
+	}})");
+	t = parseTheme(&theme);
+	CHECK_EQ(t.style.loserFade, 0.6);
+	CHECK_EQ(t.style.loserMark, std::string("strike"));
+	CHECK(t.style.scoreLeft);
+	CHECK_EQ(t.style.scoreScale, 1.5);
+	CHECK_EQ(t.style.separator, std::string(" | "));
+	CHECK(t.style.ellipsis);
+	CHECK(t.style.seedRight);
+	CHECK(!t.style.nameBold);
+	// A color of its own only once switched on
+	CHECK_EQ(t.style.winnersTint, 0u);
+	CHECK_EQ(t.style.losersTint, 0xff00ff00u);
+	CHECK_EQ(t.lineWidth, 8.0);
+	CHECK(t.style.dashPending);
+	CHECK(t.style.roundRadius < 0);
+	CHECK_EQ(t.roundAccent, std::string("outline"));
+	CHECK_EQ(t.style.columns, std::string("name,rank"));
+	CHECK_EQ(t.captionPosition, std::string("top_right"));
+	CHECK_EQ(t.captionOpacity, 0.5);
+	CHECK_EQ(t.captionText.color, 0xff0000ffu);
+	CHECK(!t.captionText.gradient);
+	CHECK(t.style.nameText.gradient);
+	CHECK_EQ(t.style.nameText.color2, 0xffff00ffu);
+	// Not switched on: the theme's
+	CHECK_EQ(t.style.scoreText.color, 0u);
+	CHECK_EQ(t.captionBackground, 0u);
+	CHECK_EQ(t.padding, 100.0);
+	CHECK_EQ(t.minZoom, 0.8);
+	CHECK_EQ(t.easing, std::string("linear"));
+
+	// The background keeps its gradient, which the standings' cells follow without one of their own
+	CHECK(t.backgroundFill.gradient);
+	CHECK_EQ(t.backgroundFill.color2, 0xffffffffu);
+	CHECK_EQ(t.background, 0xff000000u);
+	CHECK(t.chipFill.gradient);
+	// Half and half at its position, as CSS's color hint
+	CHECK_EQ(fillMix(t.backgroundFill, 0), 0.0);
+	CHECK(std::abs(fillMix(t.backgroundFill, 0.25) - 0.5) < 1e-9);
+	CHECK_EQ(fillMix(t.backgroundFill, 1), 1.0);
+	CHECK_EQ(fillMix(Fill(), 0.3), 0.3);
+}
+
 TEST(focus_sets_rounds_and_box)
 {
 	json p = placementJson();

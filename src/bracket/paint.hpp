@@ -163,7 +163,8 @@ struct CaptionStyle {
 	/** 0: as wide as its text */
 	double width = 0;
 	/** 0: the theme's */
-	uint32_t background = 0, text = 0;
+	uint32_t background = 0;
+	Fill text;
 	/** A second, smaller line */
 	std::string subtitle;
 };

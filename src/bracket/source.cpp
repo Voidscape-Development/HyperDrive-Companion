@@ -113,51 +113,111 @@ void overrideTheme(Theme &t, const json &s)
 		t.onWinner = textOn(t.winner);
 	if (std::string font = s.value("font", ""); !font.empty())
 		t.font = font;
-	t.textScale = std::max(10, s.value("text_size", 100)) / 100.0;
-	t.lineWidth = std::max(1, s.value("line_width", 5));
-	t.shadow = std::max(0, s.value("shadow", 100)) / 100.0;
 	if (int radius = s.value("corner_radius", -1); radius >= 0)
 		t.radius = radius;
 	if (int top = s.value("highlight_top", -1); top >= 0)
 		t.highlightTop = top;
+	// The theme's Bracket Focus section, unless set here: a choice other than "theme", a number from 0, a color
+	auto pick = [&s](const char *key, std::string &out) {
+		auto it = s.find(key);
+		if (it != s.end() && it->is_string() && !it->get_ref<const std::string &>().empty() && *it != "theme")
+			out = it->get<std::string>();
+	};
+	auto picked = [&pick](const char *key, const std::string &current) {
+		std::string value = current;
+		pick(key, value);
+		return value;
+	};
+	auto amount = [&s](const char *key, double &out, double scale = 1, int least = 0) {
+		auto it = s.find(key);
+		if (it != s.end() && it->is_number() && it->get<int>() >= 0)
+			out = std::max(least, it->get<int>()) * scale;
+	};
+	// "theme", "on" or "off"; older versions saved a switch
+	auto toggle = [&s](const char *key, bool &out) {
+		auto it = s.find(key);
+		if (it != s.end() && (it->is_boolean() || *it == "on" || *it == "off"))
+			out = it->is_boolean() ? it->get<bool>() : *it == "on";
+	};
+	auto own = [&color](const std::string &key, uint32_t &out) {
+		if (uint32_t c = color(key))
+			out = c;
+	};
+	if (color("background"))
+		t.backgroundFill = Fill(t.background);
+	if (color("chip"))
+		t.chipFill = Fill(t.chip);
+	amount("text_size", t.textScale, 0.01, 10);
+	amount("line_width", t.lineWidth, 1, 1);
+	amount("shadow", t.shadow, 0.01);
 	Style &st = t.style;
-	st.loserFade = s.value("loser_fade", 40) / 100.0;
-	st.loserMark = s.value("loser_mark", "none");
-	st.winnerMark = s.value("winner_mark", "none");
-	st.scoreLeft = s.value("score_side", "right") == "left";
-	st.scoreWidth = s.value("score_width", 52);
-	st.scoreScale = s.value("score_size", 100) / 100.0;
-	st.live = s.value("live_marker", "none");
-	st.sponsorTag = s.value("sponsor_tag", "accent");
-	st.separator = s.value("sponsor_separator", " ");
-	st.ellipsis = s.value("long_names", "squeeze") == "ellipsis";
-	st.seedStyle = s.value("seed_style", "plain");
-	st.seedRight = s.value("seed_side", "left") == "right";
-	st.iconShape = s.value("icon_shape", "theme");
-	st.iconScale = s.value("icon_size", 100) / 100.0;
-	st.nameFont = s.value("name_font", "");
-	st.scoreFont = s.value("score_font", "");
-	st.roundFont = s.value("round_font", "");
-	st.nameBold = s.value("name_weight", "bold") == "bold";
-	st.letterSpacing = s.value("letter_spacing", 1);
-	st.lineShape = s.value("line_shape", "square");
-	st.decided = color("line_decided");
-	st.pending = color("line_pending");
-	st.dashPending = s.value("pending_dashed", false);
-	st.winnersTint = color("winners");
-	st.losersTint = color("losers");
-	st.roundBackground = color("round_background");
-	st.roundText = color("round_text");
-	st.roundScale = s.value("round_text_size", 100) / 100.0;
-	st.roundRadius = s.value("round_corners", -1);
-	st.labelBackground = color("arrow_background");
-	st.labelText = color("arrow_text");
-	st.labelShape = s.value("arrow_shape", "theme");
-	st.columns = s.value("standings_columns", st.columns);
-	st.zebra = s.value("standings_zebra", false);
-	st.topColor = color("standings_top");
-	t.roundAccent = s.value("round_accent", "under");
-	t.roundAccentSize = std::max(1, s.value("round_accent_size", 4));
+	amount("loser_fade", st.loserFade, 0.01);
+	pick("loser_mark", st.loserMark);
+	pick("winner_mark", st.winnerMark);
+	st.scoreLeft = picked("score_side", st.scoreLeft ? "left" : "right") == "left";
+	amount("score_width", st.scoreWidth);
+	amount("score_size", st.scoreScale, 0.01);
+	pick("live_marker", st.live);
+	pick("sponsor_tag", st.sponsorTag);
+	pick("sponsor_separator", st.separator);
+	st.ellipsis = picked("long_names", st.ellipsis ? "ellipsis" : "squeeze") == "ellipsis";
+	pick("seed_style", st.seedStyle);
+	st.seedRight = picked("seed_side", st.seedRight ? "right" : "left") == "right";
+	pick("icon_shape", st.iconShape);
+	amount("icon_size", st.iconScale, 0.01);
+	pick("name_font", st.nameFont);
+	pick("score_font", st.scoreFont);
+	pick("round_font", st.roundFont);
+	st.nameBold = picked("name_weight", st.nameBold ? "bold" : "normal") == "bold";
+	amount("letter_spacing", st.letterSpacing);
+	pick("line_shape", st.lineShape);
+	own("line_decided", st.decided);
+	own("line_pending", st.pending);
+	toggle("pending_dashed", st.dashPending);
+	own("winners", st.winnersTint);
+	own("losers", st.losersTint);
+	own("round_background", st.roundBackground);
+	// Text's own color, a gradient with a second one
+	auto ownText = [&s, &color](const std::string &key, Fill &out) {
+		uint32_t first = color(key), second = color(key + "_to");
+		if (!first)
+			return;
+		out = Fill(first);
+		if (second) {
+			out.gradient = true;
+			out.color2 = second;
+			std::string direction = s.value(key + "_direction", "right");
+			std::replace(direction.begin(), direction.end(), '_', ' ');
+			out.direction = "to " + direction;
+			out.position = s.value(key + "_position", 50);
+		}
+	};
+	ownText("round_text", st.roundText);
+	ownText("name_text", st.nameText);
+	ownText("score_text", st.scoreText);
+	amount("round_text_size", st.roundScale, 0.01);
+	amount("round_corners", st.roundRadius);
+	own("arrow_background", st.labelBackground);
+	own("arrow_text", st.labelText);
+	pick("arrow_shape", st.labelShape);
+	pick("standings_columns", st.columns);
+	toggle("standings_zebra", st.zebra);
+	own("standings_top", st.topColor);
+	pick("round_accent", t.roundAccent);
+	amount("round_accent_size", t.roundAccentSize, 1, 1);
+	pick("caption_position", t.captionPosition);
+	amount("caption_margin", t.captionMargin);
+	pick("caption_accent", t.captionAccent);
+	amount("caption_accent_size", t.captionAccentSize, 1, 1);
+	pick("caption_shape", t.captionShape);
+	amount("caption_padding", t.captionPadding);
+	amount("caption_text_size", t.captionScale, 0.01);
+	amount("caption_opacity", t.captionOpacity, 0.01);
+	own("caption_background", t.captionBackground);
+	ownText("caption_text", t.captionText);
+	amount("focus_padding", t.padding);
+	amount("min_zoom", t.minZoom, 0.01);
+	pick("easing", t.easing);
 	if (int dim = s.value("focus_dim", -1); dim >= 0)
 		t.focusDim = dim / 100.0;
 	if (int ms = s.value("focus_time", -1); ms >= 0)
@@ -739,11 +799,6 @@ public:
 		ts.logoImage = logoImage_;
 		model->titleClear = model->titleStyle.fit && s.value("title_clear", true);
 		model->titleScale = std::max(10, s.value("title_size", 100)) / 100.0;
-		model->caption = CaptionPlace::parse(s.value("caption_position", "bottom_center"));
-		model->captionMargin = s.value("caption_margin", kLabelMargin);
-		model->padding = s.value("focus_padding", kPadding);
-		model->minZoom = s.value("min_zoom", 0) / 100.0;
-		model->easing = s.value("easing", "smooth");
 		model->idle = s.value("idle", "whole");
 		model->tourInterval = std::max(1, s.value("tour_interval", 6));
 		model->outOfFocus = s.value("out_of_focus", "fade");
@@ -762,6 +817,12 @@ public:
 		model->scene.players = input["players"];
 		model->scene.theme = parseTheme(&input["theme"]);
 		overrideTheme(model->scene.theme, s);
+		// The caption's place and the camera: the theme's, or the source's
+		model->caption = CaptionPlace::parse(model->scene.theme.captionPosition);
+		model->captionMargin = model->scene.theme.captionMargin;
+		model->padding = model->scene.theme.padding;
+		model->minZoom = model->scene.theme.minZoom;
+		model->easing = model->scene.theme.easing;
 		std::string background = s.value("background", "none");
 		model->background = background == "theme"    ? model->scene.theme.background
 				    : background == "custom" ? argb(s.value("background_color", 0u))
@@ -810,23 +871,22 @@ public:
 				model->focus.label = fill(caption, values);
 			cs.subtitle = fill(s.value("caption_subtext", ""), values);
 		}
-		cs.accent = parseAccent(s.value("caption_accent", "under"));
-		cs.accentSize = s.value("caption_accent_size", 4);
-		std::string shape = s.value("caption_shape", "theme");
-		cs.radius = shape == "pill" ? 1e4 : shape == "square" ? 0 : -1;
-		cs.padding = s.value("caption_padding", 28);
-		cs.textScale = s.value("caption_text_size", 100) / 100.0;
-		cs.opacity = s.value("caption_opacity", 100) / 100.0;
+		cs.accent = parseAccent(theme.captionAccent);
+		cs.accentSize = theme.captionAccentSize;
+		cs.radius = theme.captionShape == "pill" ? 1e4 : theme.captionShape == "square" ? 0 : -1;
+		cs.padding = theme.captionPadding;
+		cs.textScale = theme.captionScale;
+		cs.opacity = theme.captionOpacity;
 		std::string width = s.value("caption_width", "fit");
 		cs.width = width == "fixed"                             ? s.value("caption_fixed_width", 600)
 			   : width == "full" && model->caption.row != 1 ? model->width - 2 * model->captionMargin
 									: 0;
+		cs.background = theme.captionBackground;
+		cs.text = theme.captionText;
 		auto color = [&s](const char *key) {
 			uint32_t c = s.value(key, 0u);
 			return c >> 24 ? argb(c) | 0xff000000 : 0;
 		};
-		cs.background = color("color_caption_background");
-		cs.text = color("color_caption_text");
 		for (const char *field : {"tournament", "event", "phase", "group"})
 			if (!s.value("title_" + std::string(field), true))
 				values[field] = "";
@@ -1927,15 +1987,19 @@ void getDefaults(obs_data_t *settings)
 		obs_data_set_default_string(settings, key, "theme");
 	for (const char *mode : kGlowModes)
 		obs_data_set_default_string(settings, ("glow_" + std::string(mode)).c_str(), "theme");
-	for (auto [key, value] : {std::pair<const char *, const char *>{"caption_position", "bottom_center"},
+	for (auto [key, value] : {std::pair<const char *, const char *>{"caption_position", "theme"},
 				  {"idle", "whole"},
-				  {"easing", "smooth"},
+				  {"easing", "theme"},
+				  {"round_text_direction", "right"},
+				  {"name_text_direction", "right"},
+				  {"score_text_direction", "right"},
+				  {"caption_text_direction", "right"},
 				  {"background", "none"},
 				  {"title_style", "bar"},
 				  {"title_position", "top_left"},
 				  {"background_fit", "fill"},
-				  {"round_accent", "under"},
-				  {"caption_accent", "under"},
+				  {"round_accent", "theme"},
+				  {"caption_accent", "theme"},
 				  {"caption_shape", "theme"},
 				  {"caption_width", "fit"},
 				  {"title_left_top", "{tournament}"},
@@ -1944,20 +2008,20 @@ void getDefaults(obs_data_t *settings)
 				  {"title_right_bottom", "{group}"},
 				  {"title_logo_side", "left"},
 				  {"title_accent", "none"},
-				  {"loser_mark", "none"},
-				  {"winner_mark", "none"},
-				  {"score_side", "right"},
-				  {"live_marker", "none"},
-				  {"sponsor_tag", "accent"},
-				  {"sponsor_separator", " "},
-				  {"long_names", "squeeze"},
-				  {"seed_style", "plain"},
-				  {"seed_side", "left"},
+				  {"loser_mark", "theme"},
+				  {"winner_mark", "theme"},
+				  {"score_side", "theme"},
+				  {"live_marker", "theme"},
+				  {"sponsor_tag", "theme"},
+				  {"pending_dashed", "theme"},
+				  {"standings_zebra", "theme"},
+				  {"long_names", "theme"},
+				  {"seed_style", "theme"},
+				  {"seed_side", "theme"},
 				  {"icon_shape", "theme"},
-				  {"name_weight", "bold"},
-				  {"line_shape", "square"},
+				  {"name_weight", "theme"},
+				  {"line_shape", "theme"},
 				  {"arrow_shape", "theme"},
-				  {"standings_columns", "rank,name,record,points,diff,buchholz"},
 				  {"out_of_focus", "fade"},
 				  {"focus_pulse", "none"},
 				  {"intro_style", "left"},
@@ -1968,35 +2032,39 @@ void getDefaults(obs_data_t *settings)
 		obs_data_set_default_string(settings, key, value);
 	for (auto [key, value] : {std::pair<const char *, long long>{"width", 1920},
 				  {"max_zoom", 0},
-				  {"min_zoom", 0},
+				  {"min_zoom", -1},
 				  {"height", 1080},
-				  {"focus_padding", 60},
-				  {"caption_margin", 32},
+				  {"focus_padding", -1},
+				  {"caption_margin", -1},
 				  {"title_size", 100},
 				  {"title_opacity", 100},
 				  {"max_texture", 4096},
 				  {"focus_dim", -1},
-				  {"text_size", 100},
-				  {"line_width", 5},
-				  {"shadow", 100},
+				  {"text_size", -1},
+				  {"round_text_position", 50},
+				  {"name_text_position", 50},
+				  {"score_text_position", 50},
+				  {"caption_text_position", 50},
+				  {"line_width", -1},
+				  {"shadow", -1},
 				  {"corner_radius", -1},
 				  {"highlight_top", -1},
-				  {"round_accent_size", 4},
-				  {"caption_accent_size", 4},
+				  {"round_accent_size", -1},
+				  {"caption_accent_size", -1},
 				  {"caption_fixed_width", 600},
-				  {"caption_padding", 28},
-				  {"caption_text_size", 100},
-				  {"caption_opacity", 100},
+				  {"caption_padding", -1},
+				  {"caption_text_size", -1},
+				  {"caption_opacity", -1},
 				  {"title_top_size", 24},
 				  {"title_bottom_size", 20},
 				  {"title_logo_size", 100},
 				  {"title_accent_size", 4},
-				  {"loser_fade", 40},
-				  {"score_width", 52},
-				  {"score_size", 100},
-				  {"icon_size", 100},
-				  {"letter_spacing", 1},
-				  {"round_text_size", 100},
+				  {"loser_fade", -1},
+				  {"score_width", -1},
+				  {"score_size", -1},
+				  {"icon_size", -1},
+				  {"letter_spacing", -1},
+				  {"round_text_size", -1},
 				  {"round_corners", -1},
 				  {"tour_interval", 6},
 				  {"vignette", 0},
@@ -2027,6 +2095,8 @@ obs_property_t *addInt(obs_properties_t *props, const char *key, const std::stri
 {
 	obs_property_t *p = obs_properties_add_int_slider(props, key, text(name), min, max, step);
 	obs_property_int_set_suffix(p, suffix);
+	if (min < 0)
+		obs_property_set_long_description(p, text("Theme.Help"));
 	return p;
 }
 
@@ -2106,7 +2176,7 @@ const std::pair<const char *, obs_property_clicked_t> kLooks[] = {
 				  R"({"uppercase": "on", "text_size": 105, "shadow": 180, "caption_accent": "fill",
 			"caption_shape": "square", "caption_width": "full", "caption_subtext": "{player1} vs {player2}",
 			"title_accent": "under", "title_accent_size": 6, "winner_mark": "check", "live_marker": "edge",
-			"score_size": 110, "letter_spacing": 2, "seed_style": "hash", "pending_dashed": true,
+			"score_size": 110, "letter_spacing": 2, "seed_style": "hash", "pending_dashed": "on",
 			"intro_style": "up", "title_motion": "slide", "caption_motion": "slide", "score_flash": "ring"})");
 	 }},
 };
@@ -2172,6 +2242,16 @@ obs_properties_t *getProperties(void *data)
 	auto addColor = [](obs_properties_t *to, const std::string &key, const std::string &label) {
 		return obs_properties_add_color(to, ("color_" + key).c_str(), text(label));
 	};
+	// Text's own color: one, or a gradient to a second
+	auto addTextColor = [&addColor](obs_properties_t *to, const std::string &key, const std::string &label) {
+		addColor(to, key, label);
+		obs_property_set_long_description(addColor(to, key + "_to", label + ".To"), text("Color.To.Help"));
+		addList(to, (key + "_direction").c_str(), label + ".Direction",
+			{"right", "bottom", "bottom_right", "top_right", "left", "top"}, "Direction");
+		obs_property_set_long_description(addInt(to, (key + "_position").c_str(), label + ".Position", 0, 100,
+							 1, "%"),
+						  text("Color.Position.Help"));
+	};
 
 	// Looks: many settings at once
 	if (data) {
@@ -2185,28 +2265,28 @@ obs_properties_t *getProperties(void *data)
 	}
 
 	obs_properties_t *sets = obs_properties_create();
-	addInt(sets, "loser_fade", "LoserFade", 0, 90, 5, "%");
-	addList(sets, "loser_mark", "LoserMark", {"none", "strike", "italic"}, "Mark");
-	addList(sets, "winner_mark", "WinnerMark", {"none", "bar", "check", "color"}, "Mark");
-	addList(sets, "score_side", "ScoreSide", {"right", "left"}, "Side");
-	addInt(sets, "score_width", "ScoreWidth", 30, 120, 2, " px");
-	addInt(sets, "score_size", "ScoreSize", 50, 200, 5, "%");
-	addList(sets, "live_marker", "LiveMarker", {"none", "dot", "edge"});
-	addList(sets, "sponsor_tag", "SponsorTag", {"accent", "text", "hidden"});
+	addInt(sets, "loser_fade", "LoserFade", -1, 90, 1, "%");
+	addList(sets, "loser_mark", "LoserMark", {"theme", "none", "strike", "italic"}, "Mark");
+	addList(sets, "winner_mark", "WinnerMark", {"theme", "none", "bar", "check", "color"}, "Mark");
+	addList(sets, "score_side", "ScoreSide", {"theme", "right", "left"}, "Side");
+	addInt(sets, "score_width", "ScoreWidth", -1, 120, 1, " px");
+	addInt(sets, "score_size", "ScoreSize", -1, 200, 1, "%");
+	addList(sets, "live_marker", "LiveMarker", {"theme", "none", "dot", "edge"});
+	addList(sets, "sponsor_tag", "SponsorTag", {"theme", "accent", "text", "hidden"});
 	obs_properties_add_text(sets, "sponsor_separator", text("SponsorSeparator"), OBS_TEXT_DEFAULT);
-	addList(sets, "long_names", "LongNames", {"squeeze", "ellipsis"});
-	addList(sets, "seed_style", "SeedStyle", {"plain", "hash", "badge"});
-	addList(sets, "seed_side", "SeedSide", {"left", "right"}, "Side");
+	addList(sets, "long_names", "LongNames", {"theme", "squeeze", "ellipsis"});
+	addList(sets, "seed_style", "SeedStyle", {"theme", "plain", "hash", "badge"});
+	addList(sets, "seed_side", "SeedSide", {"theme", "left", "right"}, "Side");
 	addList(sets, "icon_shape", "IconShape", {"theme", "square", "rounded", "circle"});
-	addInt(sets, "icon_size", "IconSize", 50, 150, 5, "%");
+	addInt(sets, "icon_size", "IconSize", -1, 150, 1, "%");
 	group("sets", "Sets", sets);
 
 	obs_properties_t *lines = obs_properties_create();
-	addList(lines, "line_shape", "LineShape", {"square", "rounded", "diagonal"});
-	addInt(lines, "line_width", "LineWidth", 1, 20, 1, " px");
+	addList(lines, "line_shape", "LineShape", {"theme", "square", "rounded", "diagonal"});
+	addInt(lines, "line_width", "LineWidth", -1, 20, 1, " px");
 	addColor(lines, "line_decided", "Color.line_decided");
 	addColor(lines, "line_pending", "Color.line_pending");
-	obs_properties_add_bool(lines, "pending_dashed", text("PendingDashed"));
+	addList(lines, "pending_dashed", "PendingDashed", {"theme", "on", "off"}, "Toggle");
 	addList(lines, "arrow_shape", "ArrowShape", {"theme", "pill", "square"}, "CaptionShape");
 	addColor(lines, "arrow_background", "Color.arrow_background");
 	addColor(lines, "arrow_text", "Color.arrow_text");
@@ -2214,11 +2294,12 @@ obs_properties_t *getProperties(void *data)
 
 	obs_properties_t *rounds = obs_properties_create();
 	addColor(rounds, "round_background", "Color.round_background");
-	addColor(rounds, "round_text", "Color.text");
-	addInt(rounds, "round_text_size", "TextSize", 50, 200, 5, "%");
+	addTextColor(rounds, "round_text", "Color.text");
+	addInt(rounds, "round_text_size", "TextSize", -1, 200, 1, "%");
 	addInt(rounds, "round_corners", "CornerRadius", -1, 40, 1, " px");
-	addList(rounds, "round_accent", "RoundAccent", {"under", "over", "left", "outline", "fill", "none"}, "Accent");
-	addInt(rounds, "round_accent_size", "AccentSize", 1, 16, 1, " px");
+	addList(rounds, "round_accent", "RoundAccent", {"theme", "under", "over", "left", "outline", "fill", "none"},
+		"Accent");
+	addInt(rounds, "round_accent_size", "AccentSize", -1, 16, 1, " px");
 	addFont(rounds, "round_font", "RoundFont");
 	group("rounds", "Rounds", rounds);
 
@@ -2232,7 +2313,7 @@ obs_properties_t *getProperties(void *data)
 	obs_property_set_long_description(obs_properties_add_text(standings, "standings_columns", text("Columns"),
 								  OBS_TEXT_DEFAULT),
 					  text("Columns.Help"));
-	obs_properties_add_bool(standings, "standings_zebra", text("Zebra"));
+	addList(standings, "standings_zebra", "Zebra", {"theme", "on", "off"}, "Toggle");
 	group("extras", "StandingsGroup", standings);
 
 	obs_properties_t *theme = obs_properties_create();
@@ -2253,27 +2334,29 @@ obs_properties_t *getProperties(void *data)
 
 	obs_properties_t *type = obs_properties_create();
 	addFont(type, "font", "Font");
-	addInt(type, "text_size", "TextSize", 50, 200, 5, "%");
+	addInt(type, "text_size", "TextSize", -1, 200, 1, "%");
 	addList(type, "uppercase", "Uppercase", {"theme", "on", "off"}, "Toggle");
 	addList(type, "text_outline", "TextOutline", {"theme", "on", "off"}, "Toggle");
 	addFont(type, "name_font", "NameFont");
-	addList(type, "name_weight", "NameWeight", {"bold", "normal"});
+	addTextColor(type, "name_text", "NameText");
+	addTextColor(type, "score_text", "ScoreText");
+	addList(type, "name_weight", "NameWeight", {"theme", "bold", "normal"});
 	addFont(type, "score_font", "ScoreFont");
-	addInt(type, "letter_spacing", "LetterSpacing", -2, 10, 1, " px");
+	addInt(type, "letter_spacing", "LetterSpacing", -1, 10, 1, " px");
 	group("text", "Text", type);
 
 	obs_properties_t *shape = obs_properties_create();
 	addInt(shape, "corner_radius", "CornerRadius", -1, 48, 1, " px");
-	addInt(shape, "shadow", "Shadow", 0, 200, 10, "%");
+	addInt(shape, "shadow", "Shadow", -1, 200, 1, "%");
 	group("shape", "Shape", shape);
 
 	obs_properties_t *camera = obs_properties_create();
 	obs_property_set_long_description(addInt(camera, "max_zoom", "MaxZoom", 0, 500, 10, "%"), text("MaxZoom.Help"));
-	obs_property_set_long_description(addInt(camera, "min_zoom", "MinZoom", 0, 500, 10, "%"), text("MinZoom.Help"));
-	addInt(camera, "focus_padding", "Padding", 0, 400, 4, " px");
+	obs_property_set_long_description(addInt(camera, "min_zoom", "MinZoom", -1, 500, 1, "%"), text("MinZoom.Help"));
+	addInt(camera, "focus_padding", "Padding", -1, 400, 1, " px");
 	addList(camera, "idle", "Idle", {"whole", "hold", "tour", "drift"});
 	addInt(camera, "tour_interval", "TourInterval", 2, 60, 1, " s");
-	addList(camera, "easing", "Easing", {"smooth", "sine", "out", "linear"});
+	addList(camera, "easing", "Easing", {"theme", "smooth", "sine", "out", "linear"});
 	addList(camera, "out_of_focus", "OutOfFocus", {"fade", "desaturate", "blur"});
 	addInt(camera, "vignette", "Vignette", 0, 100, 5, "%");
 	group("camera", "Camera", camera);
@@ -2294,25 +2377,25 @@ obs_properties_t *getProperties(void *data)
 	// The box saying what's in focus: where, what, and how it looks
 	obs_properties_t *caption = obs_properties_create();
 	addList(caption, "caption_position", "Caption",
-		{"top_left", "top_center", "top_right", "middle_left", "middle_right", "bottom_left", "bottom_center",
-		 "bottom_right"});
-	addInt(caption, "caption_margin", "CaptionMargin", 0, 200, 2, " px");
+		{"theme", "top_left", "top_center", "top_right", "middle_left", "middle_right", "bottom_left",
+		 "bottom_center", "bottom_right"});
+	addInt(caption, "caption_margin", "CaptionMargin", -1, 200, 1, " px");
 	obs_property_set_long_description(obs_properties_add_text(caption, "caption_text", text("CaptionText"),
 								  OBS_TEXT_DEFAULT),
 					  text("CaptionText.Help"));
 	obs_property_set_long_description(obs_properties_add_text(caption, "caption_subtext", text("CaptionSubtext"),
 								  OBS_TEXT_DEFAULT),
 					  text("Template.Help"));
-	addList(caption, "caption_accent", "Accent", {"under", "over", "left", "outline", "fill", "none"});
-	addInt(caption, "caption_accent_size", "AccentSize", 1, 16, 1, " px");
+	addList(caption, "caption_accent", "Accent", {"theme", "under", "over", "left", "outline", "fill", "none"});
+	addInt(caption, "caption_accent_size", "AccentSize", -1, 16, 1, " px");
 	addList(caption, "caption_shape", "CaptionShape", {"theme", "pill", "square"});
 	addList(caption, "caption_width", "CaptionWidth", {"fit", "fixed", "full"});
 	addInt(caption, "caption_fixed_width", "CaptionFixedWidth", 200, 1800, 10, " px");
-	addInt(caption, "caption_padding", "CaptionPadding", 0, 80, 2, " px");
-	addInt(caption, "caption_text_size", "TextSize", 50, 200, 5, "%");
+	addInt(caption, "caption_padding", "CaptionPadding", -1, 80, 1, " px");
+	addInt(caption, "caption_text_size", "TextSize", -1, 200, 1, "%");
 	addColor(caption, "caption_background", "Color.caption_background");
-	addColor(caption, "caption_text", "Color.text");
-	addInt(caption, "caption_opacity", "CaptionOpacity", 0, 100, 5, "%");
+	addTextColor(caption, "caption_text", "Color.text");
+	addInt(caption, "caption_opacity", "CaptionOpacity", -1, 100, 1, "%");
 	group("caption", "CaptionGroup", caption);
 
 	obs_properties_t *title = obs_properties_create();

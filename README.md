@@ -71,6 +71,7 @@ the ones HyperDrive's layouts take in their URL:
 | Scoreboard | Shows another scoreboard than 1 |
 | Display groups | Puts the page in Display Controls groups, e.g. `main` or `main,top8` |
 | Bracket channel | Bracket layouts: a channel other than `main` |
+| Player list | Player list layouts (`top_n_list`…): the main list, or one of the lists added to it in HyperDrive |
 | More URL options | Anything else, e.g. `foo=1&bar=2` |
 
 It's a Browser source underneath, 1920x1080 by default, so it also has the width, height, custom
@@ -87,8 +88,12 @@ the layouts from there.
 The `bracket_focus` layout, drawn natively: the bracket of a channel, zoomed to what's in focus
 (from the dock's Bracket tab, the hotkeys, HyperDrive's bracket widget, its web page or a Stream
 Deck), the rest dimmed, with the outlines, the caption saying what's in focus and the title bar. It
-follows HyperDrive's layout theme (colors, font, corners, what's displayed, focus glow, zoom time
-and maximum zoom, animation speed), unless the source overrides it.
+follows HyperDrive's layout theme (colors and gradients, font, corners, what's displayed, focus
+glow, zoom time and maximum zoom, animation speed, and its **Bracket Focus** section: the sets,
+text, lines, round names, arrow labels, pool standings, focus caption and camera), unless the source
+overrides it: there, **Layout theme's** (or -1, or an unset color) leaves an option to the theme.
+Names, scores, round names and the caption take a color or a gradient of their own: in the source, a
+text's color with a second one (**gradient to**), a direction and a position.
 Like the layout, it follows Display Controls: hiding the `bracket_focus` folder, or one of the
 source's **Display groups**, plays its intro backwards and fades it out; showing it plays the intro.
 
@@ -125,7 +130,7 @@ right away (changing the intro plays it; **Play the outro and intro** on the Mot
 | **Colors** | Text, sets and round names, team tags, scores and their background, the winner's score and its text, lines, standings rows and text, and the winners' and losers' sides' sets: the layout theme's unless set |
 | **Text** | |
 | Font, text size | Any installed font, or the layout theme's; 50 to 200% |
-| Uppercase, text outline | The layout theme's, on or off |
+| Uppercase, text outline | The layout theme's, on or off (the layouts have no outline, so it's off unless turned on) |
 | **Text** extras | A font and weight for players' names, a font for scores, and the letter spacing |
 | **Shape** | Corner radius (or the theme's), shadow strength |
 | **Look** | |
