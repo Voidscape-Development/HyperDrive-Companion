@@ -189,6 +189,7 @@ void overrideTheme(Theme &t, const json &s)
 			std::string direction = s.value(key + "_direction", "right");
 			std::replace(direction.begin(), direction.end(), '_', ' ');
 			out.direction = "to " + direction;
+			out.position = s.value(key + "_position", 50);
 		}
 	};
 	ownText("round_text", st.roundText);
@@ -2040,6 +2041,10 @@ void getDefaults(obs_data_t *settings)
 				  {"max_texture", 4096},
 				  {"focus_dim", -1},
 				  {"text_size", -1},
+				  {"round_text_position", 50},
+				  {"name_text_position", 50},
+				  {"score_text_position", 50},
+				  {"caption_text_position", 50},
 				  {"line_width", -1},
 				  {"shadow", -1},
 				  {"corner_radius", -1},
@@ -2243,6 +2248,9 @@ obs_properties_t *getProperties(void *data)
 		obs_property_set_long_description(addColor(to, key + "_to", label + ".To"), text("Color.To.Help"));
 		addList(to, (key + "_direction").c_str(), label + ".Direction",
 			{"right", "bottom", "bottom_right", "top_right", "left", "top"}, "Direction");
+		obs_property_set_long_description(addInt(to, (key + "_position").c_str(), label + ".Position", 0, 100,
+							 1, "%"),
+						  text("Color.Position.Help"));
 	};
 
 	// Looks: many settings at once

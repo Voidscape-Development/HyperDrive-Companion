@@ -93,7 +93,7 @@ glow, zoom time and maximum zoom, animation speed, and its **Bracket Focus** sec
 text, lines, round names, arrow labels, pool standings, focus caption and camera), unless the source
 overrides it: there, **Layout theme's** (or -1, or an unset color) leaves an option to the theme.
 Names, scores, round names and the caption take a color or a gradient of their own: in the source, a
-text's color with a second one (**gradient to**) and a direction.
+text's color with a second one (**gradient to**), a direction and a position.
 Like the layout, it follows Display Controls: hiding the `bracket_focus` folder, or one of the
 source's **Display groups**, plays its intro backwards and fades it out; showing it plays the intro.
 
@@ -130,7 +130,7 @@ right away (changing the intro plays it; **Play the outro and intro** on the Mot
 | **Colors** | Text, sets and round names, team tags, scores and their background, the winner's score and its text, lines, standings rows and text, and the winners' and losers' sides' sets: the layout theme's unless set |
 | **Text** | |
 | Font, text size | Any installed font, or the layout theme's; 50 to 200% |
-| Uppercase, text outline | The layout theme's, on or off |
+| Uppercase, text outline | The layout theme's, on or off (the layouts have no outline, so it's off unless turned on) |
 | **Text** extras | A font and weight for players' names, a font for scores, and the letter spacing |
 | **Shape** | Corner radius (or the theme's), shadow strength |
 | **Look** | |

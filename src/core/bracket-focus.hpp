@@ -145,8 +145,8 @@ struct Theme {
 	bool roundNames = true, identifier = false, pending = true, dimLosers = true, focusLabel = true;
 	/** text_case "uppercase" */
 	bool upper = false;
-	/** The text's faint outline (main.css's -webkit-text-stroke) */
-	bool textOutline = true;
+	/** A faint outline under the text: HyperDrive's layouts have none anymore, so only where a theme or the source asks */
+	bool textOutline = false;
 	/** The theme's font, or "" for the layout's */
 	std::string font;
 	uint32_t text = 0xffffffff, background = 0xff12111c, accent = 0xffffb800, scoreText = 0xffffffff;

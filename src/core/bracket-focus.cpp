@@ -201,7 +201,7 @@ Theme parseTheme(const json *layoutTheme)
 	theme.buchholz = is("standings", "buchholz_display", true);
 	theme.highlightTop = static_cast<int>(number(value("standings", "highlight_top")));
 	theme.upper = text(value("general", "text_case")) == "uppercase";
-	theme.textOutline = !is("general", "text_outline", false);
+	theme.textOutline = is("general", "text_outline", true);
 	theme.font = text(value("general", "font_family"));
 
 	// Always the theme's

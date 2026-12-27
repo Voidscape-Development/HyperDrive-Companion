@@ -290,6 +290,8 @@ void drawRuns(QPainter &p, const Theme &theme, const QRectF &r, const std::vecto
 		QFont f = run.font;
 		f.setCapitalization(QFont::MixedCase);
 		QPainterPath path;
+		// A letter's overlapping strokes (a Q's tail) are filled, not cut out
+		path.setFillRule(Qt::WindingFill);
 		path.addText(pen, baseline, f, shown);
 		if (theme.textOutline && !run.plain) {
 			QColor outline(255 - run.color.red(), 255 - run.color.green(), 255 - run.color.blue(),
