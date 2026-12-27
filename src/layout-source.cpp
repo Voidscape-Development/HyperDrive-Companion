@@ -26,6 +26,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include "companion.hpp"
 #include "core/layouts.hpp"
+#include "core/state.hpp"
 #include "plugin-support.h"
 
 namespace {
@@ -56,6 +57,7 @@ std::string pageUrl(obs_data_t *settings)
 	options.scoreboard = static_cast<int>(obs_data_get_int(settings, "scoreboard"));
 	options.display = obs_data_get_string(settings, "display");
 	options.channel = obs_data_get_string(settings, "channel");
+	options.list = obs_data_get_string(settings, "list");
 	options.extra = obs_data_get_string(settings, "extra_query");
 	return hd::layoutUrl(companion->baseUrl(instanceOf(settings)), page, options);
 }
@@ -98,6 +100,27 @@ void fillPages(obs_properties_t *props, obs_data_t *settings)
 		obs_property_list_insert_string(list, 0, page.c_str(), page.c_str());
 }
 
+void fillPlayerLists(obs_properties_t *props, obs_data_t *settings)
+{
+	obs_property_t *list = obs_properties_get(props, "list");
+	obs_property_list_clear(list);
+	obs_property_list_add_string(list, obs_module_text("HyperDrive.Layout.List.Main"), "");
+	std::string current = obs_data_get_string(settings, "list");
+	bool found = current.empty();
+	std::vector<std::pair<std::string, std::string>> lists;
+	if (Companion *companion = Companion::instance())
+		companion->hyperdrive(instanceOf(settings))->client->withState([&lists](const nlohmann::json &state) {
+			lists = hd::playerLists(state);
+		});
+	for (const auto &[id, name] : lists) {
+		obs_property_list_add_string(list, name.c_str(), id.c_str());
+		found = found || id == current;
+	}
+	// Keep a list that isn't there (HyperDrive is off, the list was removed), or set by its name
+	if (!found)
+		obs_property_list_add_string(list, current.c_str(), current.c_str());
+}
+
 void fillFolders(obs_properties_t *props, obs_data_t *settings)
 {
 	obs_property_t *list = obs_properties_get(props, "folder");
@@ -122,6 +145,7 @@ void fillFolders(obs_properties_t *props, obs_data_t *settings)
 	obs_property_set_description(info, obs_module_text(count == 0 ? "HyperDrive.Layout.NoLayouts"
 								      : "HyperDrive.Layout.FromFolder"));
 	fillPages(props, settings);
+	fillPlayerLists(props, settings);
 }
 
 bool folderModified(obs_properties_t *props, obs_property_t *, obs_data_t *settings)
@@ -286,6 +310,9 @@ obs_properties_t *getProperties(void *data)
 	obs_property_t *channel = obs_properties_add_text(
 		props, "channel", obs_module_text("HyperDrive.Layout.Channel"), OBS_TEXT_DEFAULT);
 	obs_property_set_long_description(channel, obs_module_text("HyperDrive.Layout.Channel.Help"));
+	obs_property_t *list = obs_properties_add_list(props, "list", obs_module_text("HyperDrive.Layout.List"),
+						       OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_property_set_long_description(list, obs_module_text("HyperDrive.Layout.List.Help"));
 	obs_properties_add_text(props, "extra_query", obs_module_text("HyperDrive.Layout.ExtraQuery"),
 				OBS_TEXT_DEFAULT);
 

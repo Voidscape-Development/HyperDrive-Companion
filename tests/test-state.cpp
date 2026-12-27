@@ -177,6 +177,14 @@ TEST(state_layout_themes)
 	CHECK(layoutThemes(json::object()).empty());
 }
 
+TEST(state_player_lists)
+{
+	json state = json::parse(R"({"player_lists": {"10": {"name": "Pool B"}, "2": {"name": "Pool A"}, "3": {}}})");
+	std::vector<std::pair<std::string, std::string>> lists = {{"2", "Pool A"}, {"3", "3"}, {"10", "Pool B"}};
+	CHECK(playerLists(state) == lists);
+	CHECK(playerLists(json::object()).empty());
+}
+
 TEST(delta_values_and_removals)
 {
 	json state = sampleState();

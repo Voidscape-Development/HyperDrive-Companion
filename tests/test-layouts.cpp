@@ -88,9 +88,11 @@ TEST(layouts_url)
 	options.scoreboard = 2;
 	options.display = " Main , Top 8,";
 	options.channel = "TV 1";
+	options.list = "Pool A";
 	options.extra = "?foo=bar";
-	CHECK_EQ(layoutUrl("http://h:1", "layout/bracket/index.html", options),
-		 "http://h:1/layout/bracket/index.html?scoreboardNumber=2&display=main,top%208&channel=TV%201&foo=bar");
+	CHECK_EQ(
+		layoutUrl("http://h:1", "layout/bracket/index.html", options),
+		"http://h:1/layout/bracket/index.html?scoreboardNumber=2&display=main,top%208&channel=TV%201&list=Pool%20A&foo=bar");
 	options = LayoutOptions();
 	options.channel = "main";
 	CHECK_EQ(layoutUrl("http://h:1", "layout/a/b.html", options), "http://h:1/layout/a/b.html");

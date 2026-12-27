@@ -457,6 +457,17 @@ std::vector<std::pair<std::string, std::string>> layoutThemes(const json &state)
 	return list;
 }
 
+std::vector<std::pair<std::string, std::string>> playerLists(const json &state)
+{
+	std::vector<std::pair<std::string, std::string>> list;
+	const json *lists = get(state, "player_lists");
+	for (int id : numericKeys(lists)) {
+		std::string name = text(get((*lists)[std::to_string(id)], "name"));
+		list.emplace_back(std::to_string(id), name.empty() ? std::to_string(id) : name);
+	}
+	return list;
+}
+
 std::string activeLayoutTheme(const json &state)
 {
 	return text(get(state, "layout_theme.id"));

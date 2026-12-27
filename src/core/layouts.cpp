@@ -173,6 +173,8 @@ std::string layoutUrl(const std::string &baseUrl, const std::string &path, const
 	}
 	if (!options.channel.empty() && options.channel != "main")
 		query.push_back("channel=" + urlEncode(options.channel));
+	if (!options.list.empty())
+		query.push_back("list=" + urlEncode(options.list));
 	std::string extra = options.extra;
 	while (!extra.empty() && (extra[0] == '?' || extra[0] == '&'))
 		extra.erase(0, 1);

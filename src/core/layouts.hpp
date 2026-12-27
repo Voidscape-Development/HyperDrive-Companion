@@ -59,6 +59,8 @@ struct LayoutOptions {
 	std::string display;
 	/** ?channel= (bracket layouts), left out for "main" */
 	std::string channel;
+	/** ?list= (player list layouts): an added list's id or name, "" for the main one */
+	std::string list;
 	/** More of the query, as typed: "a=1&b=2" */
 	std::string extra;
 };

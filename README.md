@@ -71,6 +71,7 @@ the ones HyperDrive's layouts take in their URL:
 | Scoreboard | Shows another scoreboard than 1 |
 | Display groups | Puts the page in Display Controls groups, e.g. `main` or `main,top8` |
 | Bracket channel | Bracket layouts: a channel other than `main` |
+| Player list | Player list layouts (`top_n_list`…): the main list, or one of the lists added to it in HyperDrive |
 | More URL options | Anything else, e.g. `foo=1&bar=2` |
 
 It's a Browser source underneath, 1920x1080 by default, so it also has the width, height, custom
