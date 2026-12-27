@@ -126,7 +126,9 @@ struct Style {
 	// The winners' and losers' sides' sets and round names
 	uint32_t winnersTint = 0, losersTint = 0;
 	// Round names: colors, text size, corners (-1: the theme's)
-	uint32_t roundBackground = 0, roundText = 0;
+	uint32_t roundBackground = 0;
+	/** Text in a color or gradient of its own (color 0: the theme's): round names, names, scores off the winner highlight */
+	Fill roundText, nameText, scoreText;
 	double roundScale = 1, roundRadius = -1;
 	// Arrows' labels: colors, and shape (theme, pill or square)
 	uint32_t labelBackground = 0, labelText = 0;
@@ -165,7 +167,8 @@ struct Theme {
 	std::string captionPosition = "bottom_center", captionAccent = "under", captionShape = "theme";
 	double captionMargin = 32, captionAccentSize = 4, captionPadding = 28, captionScale = 1, captionOpacity = 1;
 	/** 0: the theme's background and text */
-	uint32_t captionBackground = 0, captionText = 0;
+	uint32_t captionBackground = 0;
+	Fill captionText;
 	/** The camera: room around what's in focus, the least it zooms (0: none), and its move (smooth, sine, out, linear) */
 	double padding = 60, minZoom = 0;
 	std::string easing = "smooth";

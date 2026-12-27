@@ -271,7 +271,15 @@ Theme parseTheme(const json *layoutTheme)
 	st.pending = own("line_pending");
 	st.dashPending = is("bracket_focus", "pending_dashed", true);
 	st.roundBackground = own("round_background");
-	st.roundText = own("round_text");
+	// Text's: a color or a gradient
+	auto ownText = [&is, &value](const std::string &key) {
+		return is("bracket_focus", (key + "_custom").c_str(), true)
+			       ? fillFrom(value("bracket_focus", (key + "_fill").c_str()), Fill())
+			       : Fill();
+	};
+	st.roundText = ownText("round_text");
+	st.nameText = ownText("name_text");
+	st.scoreText = ownText("score_text");
 	amount("round_text_size", st.roundScale, 0.01);
 	st.roundFont = text(value("bracket_focus", "round_font"));
 	if (is("bracket_focus", "round_corners_custom", true))
@@ -293,7 +301,7 @@ Theme parseTheme(const json *layoutTheme)
 	amount("caption_text_size", theme.captionScale, 0.01);
 	amount("caption_opacity", theme.captionOpacity, 0.01);
 	theme.captionBackground = own("caption_background");
-	theme.captionText = own("caption_text");
+	theme.captionText = ownText("caption_text");
 	amount("focus_padding", theme.padding);
 	amount("min_zoom", theme.minZoom, 0.01);
 	choice("easing", theme.easing);

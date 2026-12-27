@@ -92,6 +92,8 @@ follows HyperDrive's layout theme (colors and gradients, font, corners, what's d
 glow, zoom time and maximum zoom, animation speed, and its **Bracket Focus** section: the sets,
 text, lines, round names, arrow labels, pool standings, focus caption and camera), unless the source
 overrides it: there, **Layout theme's** (or -1, or an unset color) leaves an option to the theme.
+Names, scores, round names and the caption take a color or a gradient of their own: in the source, a
+text's color with a second one (**gradient to**) and a direction.
 Like the layout, it follows Display Controls: hiding the `bracket_focus` folder, or one of the
 source's **Display groups**, plays its intro backwards and fades it out; showing it plays the intro.
 

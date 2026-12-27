@@ -253,6 +253,8 @@ struct Run {
 	QColor color;
 	/** Without the faint outline, whatever the theme's */
 	bool plain = false;
+	/** A gradient in place of the color, across the whole line */
+	Fill fill = {};
 };
 
 double widthOf(const std::vector<Run> &runs)
@@ -294,16 +296,22 @@ void drawRuns(QPainter &p, const Theme &theme, const QRectF &r, const std::vecto
 				       static_cast<int>(0.15 * run.color.alpha()));
 			p.strokePath(path, QPen(outline, 4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
 		}
-		p.fillPath(path, run.color);
+		p.fillPath(path, run.fill.gradient ? brush(p, run.fill, QRectF(0, r.y(), w, r.height())) : run.color);
 		pen += m.horizontalAdvance(run.text);
 	}
 	p.restore();
 }
 
 void drawText(QPainter &p, const Theme &theme, const QRectF &r, const QString &text, const QFont &f,
-	      const QColor &color, Qt::Alignment align = Qt::AlignLeft)
+	      const QColor &color, Qt::Alignment align = Qt::AlignLeft, const Fill &fill = {})
 {
-	drawRuns(p, theme, r, {{text, f, color}}, align);
+	drawRuns(p, theme, r, {{text, f, color, false, fill}}, align);
+}
+
+/** Text's own color or gradient, or the theme's color */
+QColor textColor(const Fill &own, uint32_t fallback)
+{
+	return qcolor(own.color ? own.color : fallback);
 }
 
 /** index.css's --bf-shadow, under a rounded box */
@@ -554,7 +562,8 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 			(st.scoreLeft ? x : right) += st.scoreLeft ? scoreW : -scoreW;
 			q.fillRect(score, won ? QBrush(qcolor(t.winner)) : brush(q, t.score, score));
 			drawText(q, t, score, scoreLabel, font(t, 28 * st.scoreScale, true, false, st.scoreFont),
-				 qcolor(won ? t.onWinner : t.scoreText), Qt::AlignHCenter);
+				 won ? qcolor(t.onWinner) : textColor(st.scoreText, t.scoreText), Qt::AlignHCenter,
+				 won ? Fill() : st.scoreText);
 			for (const char *key : {"avatar", "online_avatar"}) {
 				std::string path = str(player, key);
 				if (!t.avatar || path.empty())
@@ -610,12 +619,14 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 			QRectF name(x, row.y(), std::max(0.0, fx - x), kRowH);
 			std::vector<Run> runs;
 			QFont f = font(t, 24, st.nameBold, lost && st.loserMark == "italic", st.nameFont);
-			QColor nameColor = qcolor(won && st.winnerMark == "color" ? t.winner : t.text);
+			bool winnerColor = won && st.winnerMark == "color";
+			QColor nameColor = winnerColor ? qcolor(t.winner) : textColor(st.nameText, t.text);
+			Fill nameFill = winnerColor ? Fill() : st.nameText;
 			if (singles && !str(player, "name").empty()) {
 				if (!str(player, "team").empty() && st.sponsorTag != "hidden")
 					runs.push_back({qs(str(player, "team") + st.separator), f,
 							qcolor(st.sponsorTag == "text" ? t.text : t.accent), true});
-				runs.push_back({qs(str(player, "name")), f, nameColor});
+				runs.push_back({qs(str(player, "name")), f, nameColor, false, nameFill});
 			} else if (!team.is_null()) {
 				std::string teamName = str(team, "name");
 				if (teamName.empty())
@@ -623,7 +634,7 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 						if (!str(member, "name").empty())
 							teamName +=
 								(teamName.empty() ? "" : " / ") + str(member, "name");
-				runs.push_back({qs(teamName), f, nameColor});
+				runs.push_back({qs(teamName), f, nameColor, false, nameFill});
 			} else if (t.pending && truthy(get(slot, "pending")) && !str(slot, "source").empty()) {
 				QColor c = qcolor(t.text);
 				c.setAlphaF(c.alphaF() * 0.6f);
@@ -871,7 +882,7 @@ Sprite paintHeader(const Scene &scene, const std::string &key, const Box &box, d
 		p.setBrush(brush(p, st.roundBackground ? Fill(st.roundBackground) : sideBackground(t, key), r));
 		p.drawRoundedRect(r, radius, radius);
 		drawText(p, t, r.adjusted(12, 2, -12, -2), name, font(t, 26 * st.roundScale, true, false, st.roundFont),
-			 qcolor(st.roundText ? st.roundText : t.text), Qt::AlignHCenter);
+			 textColor(st.roundText, t.text), Qt::AlignHCenter, st.roundText);
 	});
 }
 
@@ -1248,12 +1259,13 @@ Sprite paintLabel(const std::string &label, const Theme &t, uint32_t color, doub
 		p.setOpacity(1);
 		p.setClipPath(shape);
 		drawAccent(p, r, radius, style.accent, style.accentSize, qcolor(color));
-		QColor text = qcolor(style.text ? style.text : fill ? textOn(color) : t.text);
+		QColor text = textColor(style.text, fill ? textOn(color) : t.text);
 		QRectF body = r.adjusted(style.padding + left, 8, -style.padding, -12);
-		drawText(p, t, QRectF(body.x(), body.y(), body.width(), lineH), qs(label), f, text, Qt::AlignHCenter);
+		drawText(p, t, QRectF(body.x(), body.y(), body.width(), lineH), qs(label), f, text, Qt::AlignHCenter,
+			 style.text);
 		if (!sub.isEmpty())
 			drawText(p, t, QRectF(body.x(), body.y() + lineH + 2, body.width(), subH - 2), sub, small, text,
-				 Qt::AlignHCenter);
+				 Qt::AlignHCenter, style.text);
 	});
 }
 

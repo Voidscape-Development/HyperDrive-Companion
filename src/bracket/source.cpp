@@ -177,7 +177,23 @@ void overrideTheme(Theme &t, const json &s)
 	own("winners", st.winnersTint);
 	own("losers", st.losersTint);
 	own("round_background", st.roundBackground);
-	own("round_text", st.roundText);
+	// Text's own color, a gradient with a second one
+	auto ownText = [&s, &color](const std::string &key, Fill &out) {
+		uint32_t first = color(key), second = color(key + "_to");
+		if (!first)
+			return;
+		out = Fill(first);
+		if (second) {
+			out.gradient = true;
+			out.color2 = second;
+			std::string direction = s.value(key + "_direction", "right");
+			std::replace(direction.begin(), direction.end(), '_', ' ');
+			out.direction = "to " + direction;
+		}
+	};
+	ownText("round_text", st.roundText);
+	ownText("name_text", st.nameText);
+	ownText("score_text", st.scoreText);
 	amount("round_text_size", st.roundScale, 0.01);
 	amount("round_corners", st.roundRadius);
 	own("arrow_background", st.labelBackground);
@@ -197,7 +213,7 @@ void overrideTheme(Theme &t, const json &s)
 	amount("caption_text_size", t.captionScale, 0.01);
 	amount("caption_opacity", t.captionOpacity, 0.01);
 	own("caption_background", t.captionBackground);
-	own("caption_text", t.captionText);
+	ownText("caption_text", t.captionText);
 	amount("focus_padding", t.padding);
 	amount("min_zoom", t.minZoom, 0.01);
 	pick("easing", t.easing);
@@ -1973,6 +1989,10 @@ void getDefaults(obs_data_t *settings)
 	for (auto [key, value] : {std::pair<const char *, const char *>{"caption_position", "theme"},
 				  {"idle", "whole"},
 				  {"easing", "theme"},
+				  {"round_text_direction", "right"},
+				  {"name_text_direction", "right"},
+				  {"score_text_direction", "right"},
+				  {"caption_text_direction", "right"},
 				  {"background", "none"},
 				  {"title_style", "bar"},
 				  {"title_position", "top_left"},
@@ -2217,6 +2237,13 @@ obs_properties_t *getProperties(void *data)
 	auto addColor = [](obs_properties_t *to, const std::string &key, const std::string &label) {
 		return obs_properties_add_color(to, ("color_" + key).c_str(), text(label));
 	};
+	// Text's own color: one, or a gradient to a second
+	auto addTextColor = [&addColor](obs_properties_t *to, const std::string &key, const std::string &label) {
+		addColor(to, key, label);
+		obs_property_set_long_description(addColor(to, key + "_to", label + ".To"), text("Color.To.Help"));
+		addList(to, (key + "_direction").c_str(), label + ".Direction",
+			{"right", "bottom", "bottom_right", "top_right", "left", "top"}, "Direction");
+	};
 
 	// Looks: many settings at once
 	if (data) {
@@ -2259,7 +2286,7 @@ obs_properties_t *getProperties(void *data)
 
 	obs_properties_t *rounds = obs_properties_create();
 	addColor(rounds, "round_background", "Color.round_background");
-	addColor(rounds, "round_text", "Color.text");
+	addTextColor(rounds, "round_text", "Color.text");
 	addInt(rounds, "round_text_size", "TextSize", -1, 200, 1, "%");
 	addInt(rounds, "round_corners", "CornerRadius", -1, 40, 1, " px");
 	addList(rounds, "round_accent", "RoundAccent", {"theme", "under", "over", "left", "outline", "fill", "none"},
@@ -2303,6 +2330,8 @@ obs_properties_t *getProperties(void *data)
 	addList(type, "uppercase", "Uppercase", {"theme", "on", "off"}, "Toggle");
 	addList(type, "text_outline", "TextOutline", {"theme", "on", "off"}, "Toggle");
 	addFont(type, "name_font", "NameFont");
+	addTextColor(type, "name_text", "NameText");
+	addTextColor(type, "score_text", "ScoreText");
 	addList(type, "name_weight", "NameWeight", {"theme", "bold", "normal"});
 	addFont(type, "score_font", "ScoreFont");
 	addInt(type, "letter_spacing", "LetterSpacing", -1, 10, 1, " px");
@@ -2357,7 +2386,7 @@ obs_properties_t *getProperties(void *data)
 	addInt(caption, "caption_padding", "CaptionPadding", -1, 80, 1, " px");
 	addInt(caption, "caption_text_size", "TextSize", -1, 200, 1, "%");
 	addColor(caption, "caption_background", "Color.caption_background");
-	addColor(caption, "caption_text", "Color.text");
+	addTextColor(caption, "caption_text", "Color.text");
 	addInt(caption, "caption_opacity", "CaptionOpacity", -1, 100, 1, "%");
 	group("caption", "CaptionGroup", caption);
 

@@ -136,7 +136,9 @@ TEST(theme_bracket_focus_section_and_gradients)
 		            "losers_color": "#00ff00", "line_width": 8, "pending_dashed": true, "round_corners_custom": false,
 		            "round_corners": 20, "round_accent": "outline", "standings_columns": "name,rank",
 		            "caption_position": "top_right", "caption_opacity": 50, "caption_text_custom": true,
-		            "caption_text_color": "#0000ff", "focus_padding": 100, "min_zoom": 80, "easing": "linear"}
+		            "caption_text_fill": "#0000ff", "name_text_custom": true,
+		            "name_text_fill": {"color": "#00ffff", "color2": "#ff00ff", "gradient": true},
+		            "score_text_fill": {"color": "#ff0000"}, "focus_padding": 100, "min_zoom": 80, "easing": "linear"}
 	}})");
 	t = parseTheme(&theme);
 	CHECK_EQ(t.style.loserFade, 0.6);
@@ -157,7 +159,12 @@ TEST(theme_bracket_focus_section_and_gradients)
 	CHECK_EQ(t.style.columns, std::string("name,rank"));
 	CHECK_EQ(t.captionPosition, std::string("top_right"));
 	CHECK_EQ(t.captionOpacity, 0.5);
-	CHECK_EQ(t.captionText, 0xff0000ffu);
+	CHECK_EQ(t.captionText.color, 0xff0000ffu);
+	CHECK(!t.captionText.gradient);
+	CHECK(t.style.nameText.gradient);
+	CHECK_EQ(t.style.nameText.color2, 0xffff00ffu);
+	// Not switched on: the theme's
+	CHECK_EQ(t.style.scoreText.color, 0u);
 	CHECK_EQ(t.captionBackground, 0u);
 	CHECK_EQ(t.padding, 100.0);
 	CHECK_EQ(t.minZoom, 0.8);
