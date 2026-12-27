@@ -172,23 +172,47 @@ QBrush brush(const Fill &fill, const QRectF &r)
 {
 	if (!fill.gradient)
 		return qcolor(fill.color);
-	// CSS's "to right", "to bottom left"... or "<n>deg" (0 is up, clockwise)
-	double deg = 180;
+	// CSS's "to right", "to bottom left"... or "<n>deg" (0 is up, clockwise), down by default
+	double dx = 0, dy = 1;
 	const std::string &d = fill.direction;
-	if (d.find("deg") != std::string::npos)
-		deg = std::atof(d.c_str());
-	else if (d.rfind("to ", 0) == 0) {
+	if (d.find("deg") != std::string::npos) {
+		double a = std::atof(d.c_str()) * 3.14159265358979 / 180;
+		dx = std::sin(a);
+		dy = -std::cos(a);
+	} else if (d.rfind("to ", 0) == 0) {
 		bool top = d.find("top") != std::string::npos, bottom = d.find("bottom") != std::string::npos;
 		bool left = d.find("left") != std::string::npos, right = d.find("right") != std::string::npos;
 		double x = right - left, y = bottom - top;
-		deg = std::atan2(x, -y) * 180 / 3.14159265358979;
+		// To a corner: across the box's other diagonal, so that one is half and half
+		if (x != 0 && y != 0) {
+			x *= r.height();
+			y *= r.width();
+		}
+		double length = std::hypot(x, y);
+		if (length > 0) {
+			dx = x / length;
+			dy = y / length;
+		}
 	}
-	double a = deg * 3.14159265358979 / 180, dx = std::sin(a), dy = -std::cos(a);
 	double half = (std::abs(r.width() * dx) + std::abs(r.height() * dy)) / 2;
 	QPointF c = r.center(), v(dx * half, dy * half);
 	QLinearGradient g(c - v, c + v);
-	g.setColorAt(0, qcolor(fill.color));
-	g.setColorAt(1, qcolor(fill.color2));
+	// Where the two colors meet half and half: stops along CSS's curve for it
+	QColor from = qcolor(fill.color), to = qcolor(fill.color2);
+	int steps = fill.position == 50 ? 1 : 16;
+	for (int i = 0; i <= steps; i++) {
+		double t = static_cast<double>(i) / steps, m = fillMix(fill, t);
+		auto mix = [m](double a, double b) {
+			return a + (b - a) * m;
+		};
+		// Premultiplied, as CSS mixes them
+		double alpha = mix(from.alphaF(), to.alphaF());
+		auto channel = [&](double a, double b) {
+			return alpha > 0 ? mix(a * from.alphaF(), b * to.alphaF()) / alpha : 0.0;
+		};
+		g.setColorAt(t, QColor::fromRgbF(channel(from.redF(), to.redF()), channel(from.greenF(), to.greenF()),
+						 channel(from.blueF(), to.blueF()), alpha));
+	}
 	return g;
 }
 
@@ -429,12 +453,12 @@ QString scoreText(const json &set, int slot)
 }
 
 /** A set's or round name's background: its side's tint, or the theme's */
-uint32_t sideBackground(const Theme &t, const std::string &side)
+Fill sideBackground(const Theme &t, const std::string &side)
 {
 	uint32_t tint = side.rfind("winners", 0) == 0  ? t.style.winnersTint
 			: side.rfind("losers", 0) == 0 ? t.style.losersTint
 						       : 0;
-	return tint ? tint : t.background;
+	return tint ? Fill(tint) : t.backgroundFill;
 }
 
 /** An avatar's, flag's or sponsor's shape: the theme's corners (radius), square, rounded or a circle */
@@ -469,7 +493,7 @@ void drawIcon(QPainter &p, const Theme &t, const QRectF &r, const QImage &image,
 
 /** One of a set's two rows: HDBracket.UpdateSet() and index.css */
 void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const QRectF &row, double left,
-		uint32_t background)
+		const Fill &background)
 {
 	const Theme &t = scene.theme;
 	const Style &st = t.style;
@@ -498,7 +522,7 @@ void drawPlayer(QPainter &p, const Scene &scene, const json &set, int n, const Q
 		[&](QPainter &q) {
 			// The row is a .container too
 			q.setPen(Qt::NoPen);
-			q.setBrush(qcolor(background));
+			q.setBrush(brush(background, row));
 			q.drawRoundedRect(row, radius, radius);
 			QPainterPath clip;
 			clip.addRoundedRect(row, radius, radius);
@@ -778,7 +802,7 @@ Sprite paintSet(const Scene &scene, const std::string &id, const Box &box, doubl
 {
 	const json &set = at(at(scene.bracket, "sets"), id);
 	const Theme &t = scene.theme;
-	uint32_t background = sideBackground(t, str(set, "side"));
+	Fill background = sideBackground(t, str(set, "side"));
 	// Being played: started, not decided
 	bool started = false;
 	for (const json &score : at(set, "score"))
@@ -788,7 +812,7 @@ Sprite paintSet(const Scene &scene, const std::string &id, const Box &box, doubl
 	return paint(grow(box, 8), scale, [&](QPainter &p) {
 		QRectF r = rectOf(box);
 		p.setPen(Qt::NoPen);
-		p.setBrush(qcolor(background));
+		p.setBrush(brush(background, r));
 		p.drawRoundedRect(r, t.radius / 2, t.radius / 2);
 		QPainterPath clip;
 		clip.addRoundedRect(r, t.radius / 2, t.radius / 2);
@@ -831,7 +855,7 @@ Sprite paintHeader(const Scene &scene, const std::string &key, const Box &box, d
 		QRectF r = rectOf(box);
 		double radius = st.roundRadius >= 0 ? st.roundRadius : t.radius / 2;
 		p.setPen(Qt::NoPen);
-		p.setBrush(qcolor(st.roundBackground ? st.roundBackground : sideBackground(t, key)));
+		p.setBrush(brush(st.roundBackground ? Fill(st.roundBackground) : sideBackground(t, key), r));
 		p.drawRoundedRect(r, radius, radius);
 		drawText(p, t, r.adjusted(12, 2, -12, -2), name, font(t, 26 * st.roundScale, true, false, st.roundFont),
 			 qcolor(st.roundText ? st.roundText : t.text), Qt::AlignHCenter);
@@ -950,7 +974,7 @@ Sprite paintStandings(const Scene &scene, const Box &box, double scale)
 			QPainterPath shape;
 			shape.addRoundedRect(QRectF(box.x, y, box.w, rowH), r, r);
 			shadow(p, QRectF(box.x, y, box.w, rowH), r, t.shadow);
-			p.fillPath(shape, qcolor(t.chip));
+			p.fillPath(shape, brush(t.chipFill, QRectF(box.x, y, box.w, rowH)));
 			// Every other row a little lighter
 			if (t.style.zebra && index++ % 2 == 1)
 				p.fillPath(shape, QColor(255, 255, 255, 14));
@@ -1081,7 +1105,7 @@ Sprite paintLine(const Line &line, const Theme &theme, double scale, uint32_t ou
 		double radius = st.labelShape == "pill" ? 15 : st.labelShape == "square" ? 0 : theme.radius / 2;
 		shadow(p, chip, radius, theme.shadow);
 		p.setPen(Qt::NoPen);
-		p.setBrush(qcolor(st.labelBackground ? st.labelBackground : theme.background));
+		p.setBrush(brush(st.labelBackground ? Fill(st.labelBackground) : theme.backgroundFill, chip));
 		p.drawRoundedRect(chip, radius, radius);
 		drawText(p, theme, chip.adjusted(12, 0, -12, 0), qs(line.label), f,
 			 qcolor(st.labelText ? st.labelText : theme.text));
@@ -1143,12 +1167,12 @@ Sprite paintTitle(const json &zones, const Theme &t, double width, double scale,
 	double x = !style.fit || style.align == 0 ? 24 : style.align == 2 ? width - 24 - w : (width - w) / 2;
 	QRectF bar(x, 16, w, kTitleHeight - 32);
 	return paint({x, 0, w, kTitleHeight}, scale, [&](QPainter &p) {
-		QColor background = qcolor(t.background);
-		background.setAlphaF(background.alphaF() * style.opacity);
 		double radius = t.radius / 2;
 		p.setPen(Qt::NoPen);
-		p.setBrush(background);
+		p.setBrush(brush(t.backgroundFill, bar));
+		p.setOpacity(style.opacity);
 		p.drawRoundedRect(bar, radius, radius);
+		p.setOpacity(1);
 		QPainterPath clip;
 		clip.addRoundedRect(bar, radius, radius);
 		p.setClipPath(clip);
@@ -1201,9 +1225,12 @@ Sprite paintLabel(const std::string &label, const Theme &t, uint32_t color, doub
 		QPainterPath shape;
 		shape.addRoundedRect(r, radius, radius);
 		bool fill = style.accent == Accent::Fill;
-		QColor back = qcolor(fill ? color : style.background ? style.background : t.background);
-		back.setAlphaF(back.alphaF() * style.opacity);
-		p.fillPath(shape, back);
+		p.setOpacity(style.opacity);
+		p.fillPath(shape, brush(fill               ? Fill(color)
+					: style.background ? Fill(style.background)
+							   : t.backgroundFill,
+					r));
+		p.setOpacity(1);
 		p.setClipPath(shape);
 		drawAccent(p, r, radius, style.accent, style.accentSize, qcolor(color));
 		QColor text = qcolor(style.text ? style.text : fill ? textOn(color) : t.text);

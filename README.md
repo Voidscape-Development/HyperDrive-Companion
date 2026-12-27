@@ -88,8 +88,10 @@ the layouts from there.
 The `bracket_focus` layout, drawn natively: the bracket of a channel, zoomed to what's in focus
 (from the dock's Bracket tab, the hotkeys, HyperDrive's bracket widget, its web page or a Stream
 Deck), the rest dimmed, with the outlines, the caption saying what's in focus and the title bar. It
-follows HyperDrive's layout theme (colors, font, corners, what's displayed, focus glow, zoom time
-and maximum zoom, animation speed), unless the source overrides it.
+follows HyperDrive's layout theme (colors and gradients, font, corners, what's displayed, focus
+glow, zoom time and maximum zoom, animation speed, and its **Bracket Focus** section: the sets,
+text, lines, round names, arrow labels, pool standings, focus caption and camera), unless the source
+overrides it: there, **Layout theme's** (or -1, or an unset color) leaves an option to the theme.
 Like the layout, it follows Display Controls: hiding the `bracket_focus` folder, or one of the
 source's **Display groups**, plays its intro backwards and fades it out; showing it plays the intro.
 

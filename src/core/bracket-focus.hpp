@@ -93,7 +93,10 @@ struct Fill {
 	double position = 50;
 };
 
-/** The source's own design choices, past the layout theme's (colors 0: the theme's) */
+/** How a fill is at a point t (0 to 1) along its gradient: 0 its color, 1 its second (CSS's color hint at position) */
+double fillMix(const Fill &fill, double t);
+
+/** The design choices of the layout theme's Bracket Focus section, which the source can override (colors 0: the theme's) */
 struct Style {
 	// Sets: how much a loser fades, and its mark (none, strike, italic); a winner's (none, bar, check, color)
 	double loserFade = 0.4;
@@ -149,13 +152,23 @@ struct Theme {
 	/** The standings' cells */
 	uint32_t chip = 0xff12111c, chipText = 0xffffffff;
 	Fill score{0xff26272c}, sponsor;
+	/** The background and the standings' cells with their gradients (background and chip: their first colors) */
+	Fill backgroundFill{0xff12111c}, chipFill{0xff12111c};
 	double radius = 12;
-	/** The source's own: text size (1 = the layout's), lines' width in world pixels, cards' shadow (1 = main.css's) */
+	/** Text size (1 = the layout's), lines' width in world pixels, cards' shadow (1 = main.css's) */
 	double textScale = 1, lineWidth = 5, shadow = 1;
 	/** A round name in focus's accent: under, over, left, outline, fill or none, and its thickness */
 	std::string roundAccent = "under";
 	double roundAccentSize = 4;
 	Style style;
+	/** The focus caption: where ("top_left"... see CaptionPlace), its accent, shape (theme, pill, square) and sizes */
+	std::string captionPosition = "bottom_center", captionAccent = "under", captionShape = "theme";
+	double captionMargin = 32, captionAccentSize = 4, captionPadding = 28, captionScale = 1, captionOpacity = 1;
+	/** 0: the theme's background and text */
+	uint32_t captionBackground = 0, captionText = 0;
+	/** The camera: room around what's in focus, the least it zooms (0: none), and its move (smooth, sine, out, linear) */
+	double padding = 60, minZoom = 0;
+	std::string easing = "smooth";
 	/** Opacity of what's out of focus */
 	double focusDim = 0.3;
 	/** The most a set is enlarged (2 = 200%) */

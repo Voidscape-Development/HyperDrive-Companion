@@ -150,6 +150,17 @@ uint32_t textOn(uint32_t color)
 	return 1.05 / (luminance + 0.05) >= (luminance + 0.05) / 0.056 ? 0xffffffff : 0xff111214;
 }
 
+double fillMix(const Fill &fill, double t)
+{
+	t = std::clamp(t, 0.0, 1.0);
+	double hint = std::clamp(fill.position / 100, 0.0, 1.0);
+	if (hint <= 0)
+		return t > 0 ? 1 : 0;
+	if (hint >= 1)
+		return t < 1 ? 0 : 1;
+	return std::pow(t, std::log(0.5) / std::log(hint));
+}
+
 uint32_t Theme::glowColor(const std::string &mode) const
 {
 	auto it = glowColors.find(mode);
@@ -211,21 +222,99 @@ Theme parseTheme(const json *layoutTheme)
 			theme.glowColors[m] = color("bracket", ("focus_glow_color_" + m).c_str(), theme.focus);
 	}
 
+	// The Bracket Focus section: the design the layout and the source share
+	auto choice = [&value](const char *field, std::string &out) {
+		if (std::string v = text(value("bracket_focus", field)); !v.empty())
+			out = v;
+	};
+	auto amount = [&value](const char *field, double &out, double scale = 1) {
+		if (const json *v = value("bracket_focus", field); v && v->is_number())
+			out = v->get<double>() * scale;
+	};
+	// A color of its own, once switched on
+	auto own = [&is, &color](const std::string &key) {
+		return is("bracket_focus", (key + "_custom").c_str(), true)
+			       ? color("bracket_focus", (key + "_color").c_str(), 0)
+			       : 0;
+	};
+	Style &st = theme.style;
+	std::string side;
+	amount("loser_fade", st.loserFade, 0.01);
+	choice("loser_mark", st.loserMark);
+	choice("winner_mark", st.winnerMark);
+	choice("score_side", side);
+	st.scoreLeft = side == "left";
+	amount("score_width", st.scoreWidth);
+	amount("score_size", st.scoreScale, 0.01);
+	choice("live_marker", st.live);
+	choice("sponsor_tag", st.sponsorTag);
+	if (std::string between = text(value("bracket_focus", "sponsor_separator")); !between.empty())
+		st.separator = " " + between + " ";
+	choice("long_names", side);
+	st.ellipsis = side == "ellipsis";
+	choice("seed_style", st.seedStyle);
+	choice("seed_side", side);
+	st.seedRight = side == "right";
+	choice("icon_shape", st.iconShape);
+	amount("icon_size", st.iconScale, 0.01);
+	st.winnersTint = own("winners");
+	st.losersTint = own("losers");
+	amount("text_size", theme.textScale, 0.01);
+	st.nameFont = text(value("bracket_focus", "name_font"));
+	st.nameBold = text(value("bracket_focus", "name_weight")) != "normal";
+	st.scoreFont = text(value("bracket_focus", "score_font"));
+	amount("letter_spacing", st.letterSpacing);
+	amount("shadow", theme.shadow, 0.01);
+	choice("line_shape", st.lineShape);
+	amount("line_width", theme.lineWidth);
+	st.decided = own("line_decided");
+	st.pending = own("line_pending");
+	st.dashPending = is("bracket_focus", "pending_dashed", true);
+	st.roundBackground = own("round_background");
+	st.roundText = own("round_text");
+	amount("round_text_size", st.roundScale, 0.01);
+	st.roundFont = text(value("bracket_focus", "round_font"));
+	if (is("bracket_focus", "round_corners_custom", true))
+		amount("round_corners", st.roundRadius);
+	choice("round_accent", theme.roundAccent);
+	amount("round_accent_size", theme.roundAccentSize);
+	choice("arrow_shape", st.labelShape);
+	st.labelBackground = own("arrow_background");
+	st.labelText = own("arrow_text");
+	choice("standings_columns", st.columns);
+	st.zebra = is("bracket_focus", "standings_zebra", true);
+	st.topColor = own("standings_top");
+	choice("caption_position", theme.captionPosition);
+	amount("caption_margin", theme.captionMargin);
+	choice("caption_accent", theme.captionAccent);
+	amount("caption_accent_size", theme.captionAccentSize);
+	choice("caption_shape", theme.captionShape);
+	amount("caption_padding", theme.captionPadding);
+	amount("caption_text_size", theme.captionScale, 0.01);
+	amount("caption_opacity", theme.captionOpacity, 0.01);
+	theme.captionBackground = own("caption_background");
+	theme.captionText = own("caption_text");
+	amount("focus_padding", theme.padding);
+	amount("min_zoom", theme.minZoom, 0.01);
+	choice("easing", theme.easing);
+
 	// "Use this theme's colors": the rest, else main.css's
 	if (is("general", "apply_colors", true)) {
 		theme.text = color("general", "text_color", theme.text);
-		if (const json *bg = value("general", "background"))
-			theme.background = fillFrom(bg, {theme.background}).color;
+		theme.backgroundFill = fillFrom(value("general", "background"), theme.backgroundFill);
+		theme.background = theme.backgroundFill.color;
 		theme.radius = number(value("general", "border_radius"), theme.radius);
 		theme.accent = color("general", "primary_color", theme.accent);
 		theme.scoreText = color("teams", "team1_score_color", theme.scoreText);
 		theme.score = fillFrom(value("bracket", "score_background"), theme.score);
 		theme.sponsor = fillFrom(value("bracket", "sponsor_background"), theme.sponsor);
 		theme.lines = color("bracket", "lines_color", theme.lines);
-		theme.chip = fillFrom(value("chip", "background"), {theme.background}).color;
+		theme.chipFill = fillFrom(value("chip", "background"), theme.backgroundFill);
+		theme.chip = theme.chipFill.color;
 		theme.chipText = color("chip", "text_color", theme.text);
 		return theme;
 	}
+	theme.chipFill = theme.backgroundFill;
 	theme.chip = theme.background;
 	return theme;
 }
