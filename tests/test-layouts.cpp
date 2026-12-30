@@ -33,10 +33,18 @@ TEST(layouts_parse)
 			{"name": "bad"}
 		]},
 		{"folder": "empty", "pages": []},
+		{"folder": "top_16", "pages": [{"name": "p10", "path": "a"}, {"name": "P9", "path": "b"}, {"name": "p09", "path": "c"}]},
+		{"folder": "Top_8", "pages": [{"name": "index", "path": "d"}]},
 		"junk"
 	]})"));
-	CHECK_EQ(folders.size(), size_t(1));
+	CHECK_EQ(folders.size(), size_t(3));
 	CHECK_EQ(folders[0].pages.size(), size_t(1));
+	// Natural order, whatever the case
+	CHECK_EQ(folders[1].folder, "Top_8");
+	CHECK_EQ(folders[2].folder, "top_16");
+	CHECK_EQ(folders[2].pages[0].name, "P9");
+	CHECK_EQ(folders[2].pages[1].name, "p09");
+	CHECK_EQ(folders[2].pages[2].name, "p10");
 	CHECK_EQ(folders[0].pages[0].preview, "layout/scoreboard/index_preview.png");
 	CHECK(parseLayouts(nlohmann::json::array()).empty());
 }

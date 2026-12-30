@@ -42,9 +42,42 @@ std::string lower(std::string s)
 	return s;
 }
 
-bool lessNoCase(const std::string &a, const std::string &b)
+// Natural order, whatever the case: "top_8" before "top_16"
+bool lessNatural(const std::string &a, const std::string &b)
 {
-	return lower(a) < lower(b);
+	auto digit = [](char c) {
+		return std::isdigit(static_cast<unsigned char>(c)) != 0;
+	};
+	size_t i = 0, j = 0;
+	while (i < a.size() && j < b.size()) {
+		if (digit(a[i]) && digit(b[j])) {
+			size_t si = a.find_first_not_of('0', i), sj = b.find_first_not_of('0', j);
+			size_t ei = std::min(a.find_first_not_of("0123456789", i), a.size());
+			size_t ej = std::min(b.find_first_not_of("0123456789", j), b.size());
+			si = std::min(si, ei), sj = std::min(sj, ej);
+			if (ei - si != ej - sj)
+				return ei - si < ej - sj;
+			if (int c = a.compare(si, ei - si, b, sj, ej - sj))
+				return c < 0;
+			i = ei, j = ej;
+		} else {
+			int ca = std::tolower(static_cast<unsigned char>(a[i++]));
+			int cb = std::tolower(static_cast<unsigned char>(b[j++]));
+			if (ca != cb)
+				return ca < cb;
+		}
+	}
+	return a.size() - i != b.size() - j ? a.size() - i < b.size() - j : a < b;
+}
+
+std::vector<LayoutFolder> sorted(std::vector<LayoutFolder> folders)
+{
+	for (LayoutFolder &folder : folders)
+		std::sort(folder.pages.begin(), folder.pages.end(),
+			  [](const LayoutPage &a, const LayoutPage &b) { return lessNatural(a.name, b.name); });
+	std::sort(folders.begin(), folders.end(),
+		  [](const LayoutFolder &a, const LayoutFolder &b) { return lessNatural(a.folder, b.folder); });
+	return folders;
 }
 
 std::string stringOf(const nlohmann::json &object, const char *key)
@@ -90,7 +123,7 @@ std::vector<LayoutFolder> parseLayouts(const nlohmann::json &json)
 		if (!folder.folder.empty() && !folder.pages.empty())
 			folders.push_back(folder);
 	}
-	return folders;
+	return sorted(folders);
 }
 
 std::vector<LayoutFolder> scanLayouts(const std::string &hyperdriveDir)
@@ -125,14 +158,10 @@ std::vector<LayoutFolder> scanLayouts(const std::string &hyperdriveDir)
 			folder.pages.push_back({page, "layout/" + name + "/" + file,
 						files.count(preview) ? "layout/" + name + "/" + preview : ""});
 		}
-		std::sort(folder.pages.begin(), folder.pages.end(),
-			  [](const LayoutPage &a, const LayoutPage &b) { return lessNoCase(a.name, b.name); });
 		if (!folder.pages.empty())
 			folders.push_back(folder);
 	}
-	std::sort(folders.begin(), folders.end(),
-		  [](const LayoutFolder &a, const LayoutFolder &b) { return lessNoCase(a.folder, b.folder); });
-	return folders;
+	return sorted(folders);
 }
 
 std::string layoutFolderOf(const std::string &page)

@@ -20,6 +20,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <cstring>
 
+#include <QAbstractItemView>
 #include <QButtonGroup>
 #include <QColorDialog>
 #include <QComboBox>
@@ -42,6 +43,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -119,10 +121,20 @@ QString dot(const QString &color, const char *glyph = "●")
  * A combo box that sets a value. An editable one also takes what's typed;
  * a value it doesn't list is kept (a renamed or removed scene...).
  */
+/** A combo box whose list is as wide as its longest item, however narrow the box is */
+struct WideCombo : QComboBox {
+	void showPopup() override
+	{
+		view()->setMinimumWidth(view()->sizeHintForColumn(0) + 2 * view()->frameWidth() +
+					style()->pixelMetric(QStyle::PM_ScrollBarExtent, nullptr, this));
+		QComboBox::showPopup();
+	}
+};
+
 QComboBox *choice(const Items &items, const std::string &current, bool editable,
 		  const std::function<void(const std::string &)> &set)
 {
-	QComboBox *combo = new QComboBox();
+	QComboBox *combo = new WideCombo();
 	combo->setEditable(editable);
 	combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
 	combo->setMinimumContentsLength(4);
@@ -138,7 +150,12 @@ QComboBox *choice(const Items &items, const std::string &current, bool editable,
 		int i = combo->findText(combo->currentText());
 		return (i >= 0 ? combo->itemData(i).toString() : combo->currentText()).toStdString();
 	};
-	QObject::connect(combo, &QComboBox::currentTextChanged, combo, [value, set]() { set(value()); });
+	// The whole text, when the box is too narrow for it
+	combo->setToolTip(combo->currentText());
+	QObject::connect(combo, &QComboBox::currentTextChanged, combo, [combo, value, set]() {
+		combo->setToolTip(combo->currentText());
+		set(value());
+	});
 	// What it shows is what's saved
 	if (value() != current)
 		set(value());
