@@ -329,6 +329,9 @@ obs_properties_t *getProperties(void *data)
 	if (data) {
 		LayoutSource *source = static_cast<LayoutSource *>(data);
 		obs_data_t *settings = obs_source_get_settings(source->self);
+		// Listed again each time the properties open: layouts come and go in HyperDrive
+		if (Companion *companion = Companion::instance())
+			companion->layouts(instanceOf(settings), true);
 		fillFolders(props, settings);
 		obs_data_release(settings);
 	}
