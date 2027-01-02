@@ -43,6 +43,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "companion.hpp"
 #include "core/state.hpp"
 #include "plugin-support.h"
+#include <QCollator>
 #include <QFontDatabase>
 #include "ui/bracket-editor.hpp"
 
@@ -247,6 +248,15 @@ constexpr const char *kEffect = R"(
 uniform float4x4 ViewProj;
 uniform texture2d image;
 uniform float4 color;
+// Colors drawn from OBS sources: a picture painted with a primary color for each (image has them black), the
+// sources' pictures, how much of each a shape is made of (xyz) or a picture with a mask (w), and where the quad
+// is on them
+uniform texture2d mask;
+uniform texture2d fill0;
+uniform texture2d fill1;
+uniform texture2d fill2;
+uniform float4 fill;
+uniform float4 fillRect;
 // 0: a picture; 1: a focus ring and its glow; 2: a card's shadow; 3: the page's dark edges;
 // 4: a picture out of focus, grayed
 uniform float mode;
@@ -283,12 +293,26 @@ float shadowLayer(float2 p, float dy, float blur, float alpha)
 	float b = max(blur, px);
 	return 1.0 - alpha * saturate((b * 0.5 - distanceOut(p - float2(0.0, dy))) / b);
 }
+float3 fillColor(float2 uv, float3 m)
+{
+	float2 f = fillRect.xy + uv * fillRect.zw;
+	return m.r * fill0.Sample(textureSampler, f).rgb + m.g * fill1.Sample(textureSampler, f).rgb +
+	       m.b * fill2.Sample(textureSampler, f).rgb;
+}
+// A painted color adds to the picture in proportion: what a primary adds is how much of its source shows
+float4 picture(float2 uv)
+{
+	float4 c = image.Sample(textureSampler, uv);
+	if (fill.w > 0.5)
+		c.rgb += fillColor(uv, saturate(mask.Sample(textureSampler, uv).rgb - c.rgb));
+	return c;
+}
 float4 PSDraw(VertInOut vert_in) : TARGET
 {
 	if (mode < 0.5)
-		return image.Sample(textureSampler, vert_in.uv) * color;
+		return picture(vert_in.uv) * color;
 	if (mode > 3.5) {
-		float4 c = image.Sample(textureSampler, vert_in.uv);
+		float4 c = picture(vert_in.uv);
 		float g = dot(c.rgb, float3(0.2126, 0.7152, 0.0722));
 		c.rgb = lerp(c.rgb, float3(g, g, g), gray);
 		return c * color;
@@ -306,7 +330,10 @@ float4 PSDraw(VertInOut vert_in) : TARGET
 	float d = distanceOut(p);
 	float ring = saturate(d / px + 0.5) * saturate((4.0 - d) / px + 0.5);
 	float glow = d > 3.0 ? 0.5 * erfcApprox((d - 3.0) / 19.79899) : 0.0;
-	return color * (ring + glow * (1.0 - ring));
+	float4 tint = color;
+	if (fill.x + fill.y + fill.z > 0.5)
+		tint.rgb = fillColor(vert_in.uv, fill.xyz) * color.a;
+	return tint * (ring + glow * (1.0 - ring));
 }
 technique Draw { pass { vertex_shader = VSDefault(vert_in); pixel_shader = PSDraw(vert_in); } }
 )";
@@ -387,6 +414,18 @@ struct Model {
 	uint32_t background = 0;
 	std::shared_ptr<gs_image_file_ex_t> image;
 	std::string imageFit;
+	/** Or an OBS source's picture, by its name */
+	std::string fill;
+	/**
+	 * Colors drawn from OBS sources (3 at most, by name): the model with those colors black, and with each
+	 * source's a primary (red, green, blue). The pictures are painted from both
+	 */
+	std::vector<std::string> fills;
+	std::shared_ptr<const Model> dark, keyed;
+	/** Each piece shows its sources whole, not its part of them on the page */
+	bool fillPiece = false;
+	/** What the unset colors show */
+	std::map<std::string, uint32_t> colors;
 	double titleHeight() const { return showTitle ? kTitleHeight * titleScale : 0; }
 	/** What the title bar takes from the bracket: nothing when it floats over it */
 	double titleRoom() const { return titleStyle.fit ? 0 : titleHeight(); }
@@ -513,10 +552,13 @@ struct Texture {
 	uint64_t assets = 0;
 	/** When it was uploaded */
 	double painted = 0;
+	/** Painted with the sources' colors as primaries */
+	gs_texture_t *mask = nullptr;
 	void release()
 	{
 		gs_texture_destroy(tex);
-		tex = nullptr;
+		gs_texture_destroy(mask);
+		tex = mask = nullptr;
 	}
 };
 
@@ -535,6 +577,13 @@ struct Element {
 	double introAt = -1;
 	/** An outline fading out, then removed */
 	bool gone = false;
+};
+
+/** An OBS source drawn here (this one's own reference), on a picture of its own; drawn this frame */
+struct Live {
+	obs_source_t *source = nullptr;
+	gs_texrender_t *render = nullptr;
+	bool drawn = false;
 };
 
 struct Job {
@@ -582,7 +631,13 @@ public:
 					   {&sizeParam_, "size"},
 					   {&radiusParam_, "radius"},
 					   {&pxParam_, "px"},
-					   {&grayParam_, "gray"}})
+					   {&grayParam_, "gray"},
+					   {&maskParam_, "mask"},
+					   {&fillParam_, "fill"},
+					   {&fillRectParam_, "fillRect"},
+					   {&fillParams_[0], "fill0"},
+					   {&fillParams_[1], "fill1"},
+					   {&fillParams_[2], "fill2"}})
 			*param = effect_ ? gs_effect_get_param_by_name(effect_, name) : nullptr;
 		bfree(error);
 		// Every parameter has a value before the first draw, whichever comes first
@@ -591,7 +646,7 @@ public:
 			struct vec2 zero2;
 			vec4_zero(&zero4);
 			vec2_zero(&zero2);
-			for (gs_eparam_t *param : {colorParam_, shapeParam_})
+			for (gs_eparam_t *param : {colorParam_, shapeParam_, fillParam_, fillRectParam_})
 				gs_effect_set_vec4(param, &zero4);
 			gs_effect_set_vec2(sizeParam_, &zero2);
 			for (gs_eparam_t *param : {modeParam_, radiusParam_, grayParam_})
@@ -602,6 +657,11 @@ public:
 		kawase_ = gs_effect_create(kKawase, "hyperdrive-bracket-kawase.effect", &error);
 		bfree(error);
 		layer_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		for (Live &live : live_)
+			live.render = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		const uint32_t none = 0;
+		const uint8_t *pixel = reinterpret_cast<const uint8_t *>(&none);
+		blank_ = gs_texture_create(1, 1, GS_BGRA, 1, &pixel, 0);
 		for (gs_texrender_t *&level : levels_)
 			level = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 		obs_leave_graphics();
@@ -616,6 +676,8 @@ public:
 	~Source()
 	{
 		stop();
+		for (Live &live : live_)
+			setFill(live, nullptr);
 		{
 			std::lock_guard<std::mutex> lock(sourcesMutex);
 			sources.erase(this);
@@ -628,6 +690,9 @@ public:
 		gs_texrender_destroy(world_);
 		gs_effect_destroy(effect_);
 		gs_texrender_destroy(layer_);
+		for (Live &live : live_)
+			gs_texrender_destroy(live.render);
+		gs_texture_destroy(blank_);
 		for (gs_texrender_t *level : levels_)
 			gs_texrender_destroy(level);
 		gs_effect_destroy(kawase_);
@@ -677,6 +742,28 @@ public:
 	}
 
 	obs_source_t *self() const { return self_; }
+	/** A source drawn here: shown and active as this one is, unless it shows this one */
+	void setFill(Live &live, obs_source_t *source)
+	{
+		obs_source_t *old = live.source;
+		if (source && !obs_source_add_active_child(self_, source))
+			source = nullptr;
+		{
+			std::lock_guard<std::mutex> lock(fillMutex_);
+			live.source = source ? obs_source_get_ref(source) : nullptr;
+		}
+		if (old) {
+			obs_source_remove_active_child(self_, old);
+			obs_source_release(old);
+		}
+	}
+	void enumFill(obs_source_enum_proc_t callback, void *param)
+	{
+		std::lock_guard<std::mutex> lock(fillMutex_);
+		for (Live &live : live_)
+			if (live.source)
+				callback(self_, live.source, param);
+	}
 	/** Played on the next frame: the intro (1), or the outro then the intro (2) */
 	void replay(int what) { replay_ = what; }
 	/** The color an unset color setting shows (the theme's, 0xAARRGGBB), 0 for none */
@@ -762,8 +849,38 @@ public:
 			return;
 		lastInput_ = input;
 
+		// Colors with a source ("source_<color's setting>": its name): the model twice more, with them
+		// black, then a primary for each source
+		json dark = options.s, keyed = options.s;
+		std::vector<std::string> fills;
+		for (const auto &[key, value] : options.s.items()) {
+			if (key.rfind("source_", 0) || !value.is_string() || value.get<std::string>().empty())
+				continue;
+			std::string name = value;
+			size_t n = std::find(fills.begin(), fills.end(), name) - fills.begin();
+			if (n == fills.size() && n < 3)
+				fills.push_back(name);
+			if (n < 3) {
+				dark[key.substr(7)] = 0xff000000u;
+				keyed[key.substr(7)] = 0xff000000u | 0xffu << (8 * n);
+			}
+		}
+		std::shared_ptr<Model> model = make(input, options.s);
+		if (!fills.empty()) {
+			model->fills = fills;
+			model->dark = make(input, dark);
+			model->keyed = make(input, keyed);
+		}
+		std::lock_guard<std::mutex> lock(mutex_);
+		pending_ = model;
+		themeColors_ = model->colors;
+	}
+
+	/** The model of settings */
+	std::shared_ptr<Model> make(json &input, const json &s)
+	{
 		auto model = std::make_shared<Model>();
-		const json &s = options.s, &channel = input["channel"];
+		const json &channel = input["channel"];
 		std::optional<Placement> placed = parsePlacement(hd::get(channel, "placement"));
 		bool showStandings = s.value("standings", true), showByes = s.value("byes", true);
 		if (placed && !showStandings)
@@ -844,6 +961,8 @@ public:
 		}
 		model->image = image_;
 		model->imageFit = s.value("background_fit", "fill");
+		model->fill = background == "source" ? s.value("background_source", "") : "";
+		model->fillPiece = s.value("fill_mapping", "page") == "piece";
 		const json &info = input["info"];
 		std::string phase = hd::text(hd::get(channel, "phase"));
 		model->title = {{"tournament", hd::text(hd::get(info, "tournamentName"))},
@@ -1004,7 +1123,7 @@ public:
 		}
 
 		// What the unset colors show
-		std::map<std::string, uint32_t> colors;
+		std::map<std::string, uint32_t> &colors = model->colors;
 		for (auto [key, field] : kColors)
 			colors["color_" + std::string(key)] = theme.*field;
 		colors["color_score"] = theme.score.color;
@@ -1019,14 +1138,24 @@ public:
 		for (const char *mode : kGlowModes)
 			colors["color_glow_" + std::string(mode)] = theme.glowColor(mode);
 
-		std::lock_guard<std::mutex> lock(mutex_);
-		pending_ = model;
-		themeColors_ = std::move(colors);
+		return model;
 	}
 
+	/** A picture, with its mask when its colors come from sources: painted with them black, then primaries */
 	static Sprite paintJob(const Job &job)
 	{
 		const Model &m = *job.model;
+		if (!m.dark)
+			return paintFrom(m, job);
+		Sprite sprite = paintFrom(*m.dark, job), keyed = paintFrom(*m.keyed, job);
+		if (keyed.image != sprite.image)
+			sprite.mask = keyed.image;
+		sprite.incomplete |= keyed.incomplete;
+		return sprite;
+	}
+
+	static Sprite paintFrom(const Model &m, const Job &job)
+	{
 		const Theme &theme = m.scene.theme;
 		switch (job.kind) {
 		case kSet:
@@ -1071,6 +1200,22 @@ public:
 			apply(model, t);
 		if (!model_)
 			return;
+		// The background's source, then the colors': found once they exist (a collection loads them later),
+		// let go when removed
+		for (size_t i = 0; i < std::size(live_); i++) {
+			Live &live = live_[i];
+			std::string name = i == 0                      ? model_->fill
+					   : i <= model_->fills.size() ? model_->fills[i - 1]
+								       : "";
+			if (live.source &&
+			    (obs_source_removed(live.source) || name != obs_source_get_name(live.source)))
+				setFill(live, nullptr);
+			obs_source_t *source = !live.source && !name.empty() ? obs_get_source_by_name(name.c_str())
+									     : nullptr;
+			if (source && source != self_)
+				setFill(live, source);
+			obs_source_release(source);
+		}
 		if (int what = replay_.exchange(0); what && shown_) {
 			if (what == 2)
 				reshowAt_ = t + hide(t);
@@ -1525,6 +1670,12 @@ public:
 				e.tex.release();
 			}
 			e.tex = {tex, r.sprite.at, r.scale, r.content, r.sprite.incomplete, r.assets, t};
+			if (const QImage &mask = r.sprite.mask; !mask.isNull()) {
+				data = mask.constBits();
+				e.tex.mask = gs_texture_create(static_cast<uint32_t>(mask.width()),
+							       static_cast<uint32_t>(mask.height()), GS_BGRA, 1, &data,
+							       0);
+			}
 		}
 	}
 
@@ -1596,6 +1747,9 @@ public:
 		if (gray > 0)
 			gs_effect_set_float(grayParam_, static_cast<float>(gray));
 		gs_effect_set_texture(imageParam_, tex.tex);
+		gs_effect_set_texture(maskParam_, tex.mask ? tex.mask : tex.tex);
+		setFillOn({x + tex.at.x * scale, y + tex.at.y * scale, tex.at.w * scale, tex.at.h * scale}, 3,
+			  tex.mask);
 		gs_effect_set_vec4(colorParam_, &color);
 		gs_matrix_push();
 		gs_matrix_translate3f(static_cast<float>(x + tex.at.x * scale),
@@ -1606,12 +1760,42 @@ public:
 		gs_matrix_pop();
 	}
 
-	/** A focus ring (mode 1) or a card's shadow (2) around a box, on the quad around it */
+	/**
+	 * The source standing for a color (3: none): the color is black in one of the models the pictures are
+	 * painted from, a primary in the other
+	 */
+	template<typename Color> int fillOf(Color color) const
+	{
+		const Model &m = *model_;
+		if (!m.keyed || (color(*m.dark) & 0xffffff))
+			return 3;
+		uint32_t key = color(*m.keyed) & 0xffffff;
+		return key == 0xff0000 ? 0 : key == 0xff00 ? 1 : key == 0xff ? 2 : 3;
+	}
+
+	/** What a quad (in the pixels of what's drawn on) shows of the sources: a shape's, or a picture's mask's */
+	void setFillOn(const Box &quad, int source, bool masked)
+	{
+		const Model &m = *model_;
+		struct vec4 fill, rect;
+		vec4_set(&fill, source == 0, source == 1, source == 2, masked);
+		if (m.fillPiece)
+			vec4_set(&rect, 0, 0, 1, 1);
+		else
+			vec4_set(&rect, static_cast<float>(quad.x / m.width),
+				 static_cast<float>((quad.y + fillTop_) / m.height),
+				 static_cast<float>(quad.w / m.width), static_cast<float>(quad.h / m.height));
+		gs_effect_set_vec4(fillParam_, &fill);
+		gs_effect_set_vec4(fillRectParam_, &rect);
+	}
+
+	/** A focus ring (mode 1) or a card's shadow (2) around a box, on the quad around it, in a color or a source's */
 	void drawShape(float mode, const Box &box, const Box &quad, double x, double y, double scale, uint32_t argb,
-		       double alpha)
+		       double alpha, int source = 3)
 	{
 		if (alpha <= 0.002)
 			return;
+		setFillOn({x + quad.x * scale, y + quad.y * scale, quad.w * scale, quad.h * scale}, source, false);
 		float a = static_cast<float>(alpha * (argb >> 24) / 255);
 		struct vec4 color, shape;
 		struct vec2 size;
@@ -1726,7 +1910,8 @@ public:
 			if (m.pulse > 0 && (e->kind == kRing || e->kind == kGlowLine))
 				alpha *= 0.6 + 0.4 * (0.5 + 0.5 * std::cos(t * 2 * 3.14159265358979 / m.pulse));
 			if (e->kind == kRing) {
-				drawShape(1, m.placed.sets.at(e->id), e->box, x, y, v.scale, m.focus.color, alpha);
+				drawShape(1, m.placed.sets.at(e->id), e->box, x, y, v.scale, m.focus.color, alpha,
+					  fillOf([](const Model &of) { return of.focus.color; }));
 				continue;
 			}
 			// The cards' shadows, under them once they're painted
@@ -1739,7 +1924,8 @@ public:
 			// A score changed: the set flashes
 			if (e->kind == kSet && e->flashAt >= 0 && t - e->flashAt < time(0.9))
 				drawShape(1, e->box, grow(e->box, 36), x, y, v.scale, m.scene.theme.winner,
-					  1 - (t - e->flashAt) / time(0.9));
+					  1 - (t - e->flashAt) / time(0.9),
+					  fillOf([](const Model &of) { return of.scene.theme.winner; }));
 		}
 	}
 
@@ -1779,6 +1965,7 @@ public:
 		gs_blend_state_push();
 		gs_blend_function(GS_BLEND_ONE, GS_BLEND_INVSRCALPHA);
 		gs_technique_t *tech = gs_effect_get_technique(effect_, "Draw");
+		double top = m.titleBottom ? 0 : m.titleRoom();
 
 		// The world, through the viewport: once per frame. Blurring what's out of focus, that's drawn
 		// on a layer of its own at half size, blurred once, then the rest drawn sharp over it
@@ -1791,6 +1978,27 @@ public:
 			if (m.outOfFocus == "blur" && kawase_ && !introPending_)
 				for (const Element *e : order_)
 					amount = std::max(amount, outOfFocus(*e, t));
+			// The sources, each on a picture of its own: the background's fitted and cropped as a picture
+			// is, the colors' shown through the pictures' masks
+			for (Live &live : live_) {
+				uint32_t fw = live.source ? obs_source_get_width(live.source) : 0,
+					 fh = live.source ? obs_source_get_height(live.source) : 0;
+				gs_texrender_reset(live.render);
+				if ((live.drawn = fw && fh && gs_texrender_begin(live.render, fw, fh))) {
+					bool linear = gs_set_linear_srgb(false);
+					gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+					gs_ortho(0, static_cast<float>(fw), 0, static_cast<float>(fh), -100, 100);
+					obs_source_video_render(live.source);
+					gs_texrender_end(live.render);
+					gs_set_linear_srgb(linear);
+				}
+			}
+			for (size_t i = 0; i < 3; i++)
+				gs_effect_set_texture(fillParams_[i],
+						      live_[i + 1].drawn ? gs_texrender_get_texture(live_[i + 1].render)
+									 : blank_);
+			// The world goes under the title
+			fillTop_ = top;
 			gs_texture_t *blurred = nullptr;
 			uint32_t hw = std::max(1u, vw / 2), hh = std::max(1u, vh / 2);
 			gs_texrender_reset(layer_);
@@ -1836,6 +2044,7 @@ public:
 		}
 
 		// The page: the background, the title, the world under or over it, the caption
+		fillTop_ = 0;
 		if (m.background >> 24) {
 			gs_effect_t *solid = obs_get_base_effect(OBS_EFFECT_SOLID);
 			float a = static_cast<float>(page * (m.background >> 24) / 255);
@@ -1846,11 +2055,12 @@ public:
 			while (gs_effect_loop(solid, "Solid"))
 				gs_draw_sprite(nullptr, 0, m.width, m.height);
 		}
-		if (gs_texture_t *image = m.image ? m.image->texture : nullptr)
+		if (gs_texture_t *image = live_[0].drawn ? gs_texrender_get_texture(live_[0].render)
+					  : m.image      ? m.image->texture
+							 : nullptr)
 			drawPicture(image, m.imageFit, m.width, m.height);
 		gs_technique_begin(tech);
 		gs_technique_begin_pass(tech, 0);
-		double top = m.titleBottom ? 0 : m.titleRoom();
 		Texture world{gs_texrender_get_texture(world_),
 			      {0, 0, static_cast<double>(vw), static_cast<double>(vh)}};
 		drawTexture(world, 0, top, 1, page);
@@ -1937,6 +2147,15 @@ private:
 	double frame_ = 0;
 	bool worldDrawn_ = false;
 	gs_texrender_t *world_ = nullptr;
+	/**
+	 * The sources drawn here (the background's, then the colors'): changed on the graphics thread. What's
+	 * drawn on is that far down the page; a picture for the colors whose source isn't drawn
+	 */
+	std::mutex fillMutex_;
+	Live live_[4];
+	double fillTop_ = 0;
+	gs_texture_t *blank_ = nullptr;
+	gs_eparam_t *maskParam_ = nullptr, *fillParam_ = nullptr, *fillRectParam_ = nullptr, *fillParams_[3] = {};
 	View view_, moveFrom_;
 	bool hasView_ = false, moving_ = false, moveEaseOut_ = false;
 	double moveStart_ = 0, moveTime_ = 0, baseScale_ = 1;
@@ -1998,6 +2217,7 @@ void getDefaults(obs_data_t *settings)
 				  {"title_style", "bar"},
 				  {"title_position", "top_left"},
 				  {"background_fit", "fill"},
+				  {"fill_mapping", "page"},
 				  {"round_accent", "theme"},
 				  {"caption_accent", "theme"},
 				  {"caption_shape", "theme"},
@@ -2431,11 +2651,19 @@ obs_properties_t *getProperties(void *data)
 	group("title", "Title", title, OBS_GROUP_CHECKABLE);
 
 	obs_properties_t *look = obs_properties_create();
-	addList(look, "background", "Background", {"none", "theme", "custom", "image"});
+	addList(look, "background", "Background", {"none", "theme", "custom", "image", "source"});
 	obs_properties_add_color_alpha(look, "background_color", text("BackgroundColor"));
 	obs_properties_add_path(look, "background_image", text("BackgroundImage"), OBS_PATH_FILE,
 				"Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)", nullptr);
+	obs_property_t *fill = obs_properties_add_list(look, "background_source", text("BackgroundSource"),
+						       OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_property_set_long_description(fill, text("BackgroundSource.Help"));
+	obs_property_list_add_string(fill, "", "");
+	for (const QString &name : bracket_source_fills())
+		obs_property_list_add_string(fill, name.toUtf8().constData(), name.toUtf8().constData());
 	addList(look, "background_fit", "BackgroundFit", {"fill", "fit", "stretch", "tile"});
+	obs_property_set_long_description(addList(look, "fill_mapping", "FillMapping", {"page", "piece"}),
+					  text("FillMapping.Help"));
 	obs_properties_add_bool(look, "standings", text("Standings"));
 	obs_properties_add_bool(look, "byes", text("Byes"));
 	obs_property_t *quality = obs_properties_add_list(look, "max_texture", text("Quality"), OBS_COMBO_TYPE_LIST,
@@ -2493,6 +2721,9 @@ void bracket_source_register()
 	info.video_tick = [](void *data, float) {
 		static_cast<Source *>(data)->tick();
 	};
+	info.enum_active_sources = [](void *data, obs_source_enum_proc_t callback, void *param) {
+		static_cast<Source *>(data)->enumFill(callback, param);
+	};
 	info.video_render = [](void *data, gs_effect_t *) {
 		static_cast<Source *>(data)->render();
 	};
@@ -2504,6 +2735,24 @@ uint32_t bracket_source_theme_color(obs_source_t *source, const char *key)
 	return source && !strcmp(obs_source_get_unversioned_id(source), kId)
 		       ? static_cast<Source *>(obs_obj_get_data(source))->themeColor(key)
 		       : 0;
+}
+
+QStringList bracket_source_fills()
+{
+	QStringList names;
+	auto add = [](void *list, obs_source_t *source) {
+		if ((obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO) &&
+		    strcmp(obs_source_get_unversioned_id(source), kId))
+			static_cast<QStringList *>(list)->append(QString::fromUtf8(obs_source_get_name(source)));
+		return true;
+	};
+	obs_enum_sources(add, &names);
+	obs_enum_scenes(add, &names);
+	QCollator order;
+	order.setNumericMode(true);
+	order.setCaseSensitivity(Qt::CaseInsensitive);
+	std::sort(names.begin(), names.end(), order);
+	return names;
 }
 
 void bracket_source_shutdown()

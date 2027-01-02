@@ -28,10 +28,14 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 
 #include <cstdint>
 
+#include <QStringList>
 #include <obs.h>
 
 void bracket_source_register();
 /** The color an unset color setting of a bracket focus source shows: the theme's, 0xAARRGGBB, 0 for none */
 uint32_t bracket_source_theme_color(obs_source_t *source, const char *key);
 /** Stops the sources' threads, before the plugin's hub goes away */
+/** The sources and scenes one can draw (its background, its colors), in natural order */
+QStringList bracket_source_fills();
+
 void bracket_source_shutdown();

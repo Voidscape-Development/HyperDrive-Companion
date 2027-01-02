@@ -540,8 +540,10 @@ void Editor::addRow(QVBoxLayout *rows, obs_property_t *p, obs_data_t *settings)
 			text->addWidget(label(help, "hdMuted", row));
 		layout->addLayout(text, 1);
 		layout->addWidget(control);
+		// With a color's source, if it has one
 		if (!kept(key))
-			keys_[static_cast<size_t>(page)].push_back(key);
+			for (const std::string &k : {key, "source_" + key})
+				keys_[static_cast<size_t>(page)].push_back(k);
 	}
 	rows->addWidget(row);
 	// Found by its name, what it's for, its page's title, its key, and its choices
@@ -655,6 +657,32 @@ QWidget *Editor::control(obs_property_t *p, obs_data_t *settings)
 			connect(&dialog, &QColorDialog::currentColorChanged, this, set);
 			set(dialog.exec() == QDialog::Accepted ? dialog.currentColor() : was);
 		});
+		if (alpha)
+			return box;
+		// An OBS source drawn where the color goes ("source_<key>": its name)
+		QToolButton *fill = new QToolButton(box);
+		fill->setAutoRaise(true);
+		fill->setPopupMode(QToolButton::InstantPopup);
+		fill->setToolTip(T("HyperDrive.BracketEditor.FillSource"));
+		auto showFill = [fill](const QString &name) {
+			fill->setText(name.isEmpty() ? QStringLiteral("▶") : QStringLiteral("▶ ") + name);
+		};
+		showFill(q(obs_data_get_string(settings, ("source_" + key).c_str())));
+		QMenu *menu = new QMenu(fill);
+		fill->setMenu(menu);
+		connect(menu, &QMenu::aboutToShow, this, [this, menu, key, showFill]() {
+			menu->clear();
+			for (const QString &name : QStringList{QString()} + bracket_source_fills())
+				connect(menu->addAction(name.isEmpty() ? T("HyperDrive.BracketEditor.NoSource") : name),
+					&QAction::triggered, this, [this, key, name, showFill]() {
+						showFill(name);
+						edit([&](obs_data_t *d) {
+							obs_data_set_string(d, ("source_" + key).c_str(),
+									    name.toUtf8().constData());
+						});
+					});
+		});
+		layout->addWidget(fill);
 		return box;
 	}
 	case OBS_PROPERTY_TEXT: {
