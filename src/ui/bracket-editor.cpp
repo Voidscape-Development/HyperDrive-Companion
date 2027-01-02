@@ -671,17 +671,8 @@ QWidget *Editor::control(obs_property_t *p, obs_data_t *settings)
 		QMenu *menu = new QMenu(fill);
 		fill->setMenu(menu);
 		connect(menu, &QMenu::aboutToShow, this, [this, menu, key, showFill]() {
-			QStringList names{QString()};
-			auto add = [](void *list, obs_source_t *s) {
-				if ((obs_source_get_output_flags(s) & OBS_SOURCE_VIDEO) &&
-				    strcmp(obs_source_get_unversioned_id(s), kId))
-					static_cast<QStringList *>(list)->append(q(obs_source_get_name(s)));
-				return true;
-			};
-			obs_enum_sources(add, &names);
-			obs_enum_scenes(add, &names);
 			menu->clear();
-			for (const QString &name : names)
+			for (const QString &name : QStringList{QString()} + bracket_source_fills())
 				connect(menu->addAction(name.isEmpty() ? T("HyperDrive.BracketEditor.NoSource") : name),
 					&QAction::triggered, this, [this, key, name, showFill]() {
 						showFill(name);

@@ -43,6 +43,7 @@ with this program. If not, see <https://www.gnu.org/licenses/>
 #include "companion.hpp"
 #include "core/state.hpp"
 #include "plugin-support.h"
+#include <QCollator>
 #include <QFontDatabase>
 #include "ui/bracket-editor.hpp"
 
@@ -2654,21 +2655,12 @@ obs_properties_t *getProperties(void *data)
 	obs_properties_add_color_alpha(look, "background_color", text("BackgroundColor"));
 	obs_properties_add_path(look, "background_image", text("BackgroundImage"), OBS_PATH_FILE,
 				"Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)", nullptr);
-	std::pair<obs_property_t *, obs_source_t *> fill{
-		obs_properties_add_list(look, "background_source", text("BackgroundSource"), OBS_COMBO_TYPE_LIST,
-					OBS_COMBO_FORMAT_STRING),
-		data ? static_cast<Source *>(data)->self() : nullptr};
-	obs_property_set_long_description(fill.first, text("BackgroundSource.Help"));
-	auto addSource = [](void *param, obs_source_t *source) {
-		auto *fill = static_cast<std::pair<obs_property_t *, obs_source_t *> *>(param);
-		const char *name = obs_source_get_name(source);
-		if (source != fill->second && (obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO))
-			obs_property_list_add_string(fill->first, name, name);
-		return true;
-	};
-	obs_property_list_add_string(fill.first, "", "");
-	obs_enum_sources(addSource, &fill);
-	obs_enum_scenes(addSource, &fill);
+	obs_property_t *fill = obs_properties_add_list(look, "background_source", text("BackgroundSource"),
+						       OBS_COMBO_TYPE_LIST, OBS_COMBO_FORMAT_STRING);
+	obs_property_set_long_description(fill, text("BackgroundSource.Help"));
+	obs_property_list_add_string(fill, "", "");
+	for (const QString &name : bracket_source_fills())
+		obs_property_list_add_string(fill, name.toUtf8().constData(), name.toUtf8().constData());
 	addList(look, "background_fit", "BackgroundFit", {"fill", "fit", "stretch", "tile"});
 	obs_property_set_long_description(addList(look, "fill_mapping", "FillMapping", {"page", "piece"}),
 					  text("FillMapping.Help"));
@@ -2743,6 +2735,24 @@ uint32_t bracket_source_theme_color(obs_source_t *source, const char *key)
 	return source && !strcmp(obs_source_get_unversioned_id(source), kId)
 		       ? static_cast<Source *>(obs_obj_get_data(source))->themeColor(key)
 		       : 0;
+}
+
+QStringList bracket_source_fills()
+{
+	QStringList names;
+	auto add = [](void *list, obs_source_t *source) {
+		if ((obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO) &&
+		    strcmp(obs_source_get_unversioned_id(source), kId))
+			static_cast<QStringList *>(list)->append(QString::fromUtf8(obs_source_get_name(source)));
+		return true;
+	};
+	obs_enum_sources(add, &names);
+	obs_enum_scenes(add, &names);
+	QCollator order;
+	order.setNumericMode(true);
+	order.setCaseSensitivity(Qt::CaseInsensitive);
+	std::sort(names.begin(), names.end(), order);
+	return names;
 }
 
 void bracket_source_shutdown()
