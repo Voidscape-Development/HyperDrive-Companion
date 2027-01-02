@@ -105,6 +105,8 @@ struct Sprite {
 	Box at;
 	/** Painted while an image or the fonts were loading */
 	bool incomplete = false;
+	/** The same with the colors drawn from OBS sources as primaries (image has them black), if it has any */
+	QImage mask;
 };
 
 /** What the pieces are painted from: the channel's bracket and players, and the theme */
