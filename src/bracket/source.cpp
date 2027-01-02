@@ -387,6 +387,8 @@ struct Model {
 	uint32_t background = 0;
 	std::shared_ptr<gs_image_file_ex_t> image;
 	std::string imageFit;
+	/** Or an OBS source's picture, by its name */
+	std::string fill;
 	double titleHeight() const { return showTitle ? kTitleHeight * titleScale : 0; }
 	/** What the title bar takes from the bracket: nothing when it floats over it */
 	double titleRoom() const { return titleStyle.fit ? 0 : titleHeight(); }
@@ -602,6 +604,7 @@ public:
 		kawase_ = gs_effect_create(kKawase, "hyperdrive-bracket-kawase.effect", &error);
 		bfree(error);
 		layer_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
+		fillRender_ = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 		for (gs_texrender_t *&level : levels_)
 			level = gs_texrender_create(GS_RGBA, GS_ZS_NONE);
 		obs_leave_graphics();
@@ -616,6 +619,7 @@ public:
 	~Source()
 	{
 		stop();
+		setFill(nullptr);
 		{
 			std::lock_guard<std::mutex> lock(sourcesMutex);
 			sources.erase(this);
@@ -628,6 +632,7 @@ public:
 		gs_texrender_destroy(world_);
 		gs_effect_destroy(effect_);
 		gs_texrender_destroy(layer_);
+		gs_texrender_destroy(fillRender_);
 		for (gs_texrender_t *level : levels_)
 			gs_texrender_destroy(level);
 		gs_effect_destroy(kawase_);
@@ -677,6 +682,27 @@ public:
 	}
 
 	obs_source_t *self() const { return self_; }
+	/** The background's source: shown and active as this one is, unless it shows this one */
+	void setFill(obs_source_t *source)
+	{
+		obs_source_t *old = fill_;
+		if (source && !obs_source_add_active_child(self_, source))
+			source = nullptr;
+		{
+			std::lock_guard<std::mutex> lock(fillMutex_);
+			fill_ = source ? obs_source_get_ref(source) : nullptr;
+		}
+		if (old) {
+			obs_source_remove_active_child(self_, old);
+			obs_source_release(old);
+		}
+	}
+	void enumFill(obs_source_enum_proc_t callback, void *param)
+	{
+		std::lock_guard<std::mutex> lock(fillMutex_);
+		if (fill_)
+			callback(self_, fill_, param);
+	}
 	/** Played on the next frame: the intro (1), or the outro then the intro (2) */
 	void replay(int what) { replay_ = what; }
 	/** The color an unset color setting shows (the theme's, 0xAARRGGBB), 0 for none */
@@ -844,6 +870,7 @@ public:
 		}
 		model->image = image_;
 		model->imageFit = s.value("background_fit", "fill");
+		model->fill = background == "source" ? s.value("background_source", "") : "";
 		const json &info = input["info"];
 		std::string phase = hd::text(hd::get(channel, "phase"));
 		model->title = {{"tournament", hd::text(hd::get(info, "tournamentName"))},
@@ -1071,6 +1098,15 @@ public:
 			apply(model, t);
 		if (!model_)
 			return;
+		// The background's source: found once it exists (a collection loads it later), let go when removed
+		const std::string &fill = model_->fill;
+		if (fill_ && (obs_source_removed(fill_) || fill != obs_source_get_name(fill_)))
+			setFill(nullptr);
+		if (obs_source_t *source = !fill_ && !fill.empty() ? obs_get_source_by_name(fill.c_str()) : nullptr) {
+			if (source != self_)
+				setFill(source);
+			obs_source_release(source);
+		}
 		if (int what = replay_.exchange(0); what && shown_) {
 			if (what == 2)
 				reshowAt_ = t + hide(t);
@@ -1791,6 +1827,18 @@ public:
 			if (m.outOfFocus == "blur" && kawase_ && !introPending_)
 				for (const Element *e : order_)
 					amount = std::max(amount, outOfFocus(*e, t));
+			// The background's source, on a picture of its own: fitted and cropped as a picture is
+			uint32_t fw = fill_ ? obs_source_get_width(fill_) : 0,
+				 fh = fill_ ? obs_source_get_height(fill_) : 0;
+			gs_texrender_reset(fillRender_);
+			if ((fillDrawn_ = fw && fh && gs_texrender_begin(fillRender_, fw, fh))) {
+				bool linear = gs_set_linear_srgb(false);
+				gs_clear(GS_CLEAR_COLOR, &clear, 0, 0);
+				gs_ortho(0, static_cast<float>(fw), 0, static_cast<float>(fh), -100, 100);
+				obs_source_video_render(fill_);
+				gs_texrender_end(fillRender_);
+				gs_set_linear_srgb(linear);
+			}
 			gs_texture_t *blurred = nullptr;
 			uint32_t hw = std::max(1u, vw / 2), hh = std::max(1u, vh / 2);
 			gs_texrender_reset(layer_);
@@ -1846,7 +1894,9 @@ public:
 			while (gs_effect_loop(solid, "Solid"))
 				gs_draw_sprite(nullptr, 0, m.width, m.height);
 		}
-		if (gs_texture_t *image = m.image ? m.image->texture : nullptr)
+		if (gs_texture_t *image = fillDrawn_ ? gs_texrender_get_texture(fillRender_)
+					  : m.image  ? m.image->texture
+						     : nullptr)
 			drawPicture(image, m.imageFit, m.width, m.height);
 		gs_technique_begin(tech);
 		gs_technique_begin_pass(tech, 0);
@@ -1936,7 +1986,11 @@ private:
 		    *sizeParam_ = nullptr, *radiusParam_ = nullptr, *pxParam_ = nullptr;
 	double frame_ = 0;
 	bool worldDrawn_ = false;
-	gs_texrender_t *world_ = nullptr;
+	gs_texrender_t *world_ = nullptr, *fillRender_ = nullptr;
+	/** The background's source (its own reference), changed on the graphics thread; drawn this frame */
+	std::mutex fillMutex_;
+	obs_source_t *fill_ = nullptr;
+	bool fillDrawn_ = false;
 	View view_, moveFrom_;
 	bool hasView_ = false, moving_ = false, moveEaseOut_ = false;
 	double moveStart_ = 0, moveTime_ = 0, baseScale_ = 1;
@@ -2431,10 +2485,25 @@ obs_properties_t *getProperties(void *data)
 	group("title", "Title", title, OBS_GROUP_CHECKABLE);
 
 	obs_properties_t *look = obs_properties_create();
-	addList(look, "background", "Background", {"none", "theme", "custom", "image"});
+	addList(look, "background", "Background", {"none", "theme", "custom", "image", "source"});
 	obs_properties_add_color_alpha(look, "background_color", text("BackgroundColor"));
 	obs_properties_add_path(look, "background_image", text("BackgroundImage"), OBS_PATH_FILE,
 				"Images (*.png *.jpg *.jpeg *.bmp *.gif *.webp)", nullptr);
+	std::pair<obs_property_t *, obs_source_t *> fill{
+		obs_properties_add_list(look, "background_source", text("BackgroundSource"), OBS_COMBO_TYPE_LIST,
+					OBS_COMBO_FORMAT_STRING),
+		data ? static_cast<Source *>(data)->self() : nullptr};
+	obs_property_set_long_description(fill.first, text("BackgroundSource.Help"));
+	auto addSource = [](void *param, obs_source_t *source) {
+		auto *fill = static_cast<std::pair<obs_property_t *, obs_source_t *> *>(param);
+		const char *name = obs_source_get_name(source);
+		if (source != fill->second && (obs_source_get_output_flags(source) & OBS_SOURCE_VIDEO))
+			obs_property_list_add_string(fill->first, name, name);
+		return true;
+	};
+	obs_property_list_add_string(fill.first, "", "");
+	obs_enum_sources(addSource, &fill);
+	obs_enum_scenes(addSource, &fill);
 	addList(look, "background_fit", "BackgroundFit", {"fill", "fit", "stretch", "tile"});
 	obs_properties_add_bool(look, "standings", text("Standings"));
 	obs_properties_add_bool(look, "byes", text("Byes"));
@@ -2492,6 +2561,9 @@ void bracket_source_register()
 	};
 	info.video_tick = [](void *data, float) {
 		static_cast<Source *>(data)->tick();
+	};
+	info.enum_active_sources = [](void *data, obs_source_enum_proc_t callback, void *param) {
+		static_cast<Source *>(data)->enumFill(callback, param);
 	};
 	info.video_render = [](void *data, gs_effect_t *) {
 		static_cast<Source *>(data)->render();

@@ -134,7 +134,7 @@ right away (changing the intro plays it; **Play the outro and intro** on the Mot
 | **Text** extras | A font and weight for players' names, a font for scores, and the letter spacing |
 | **Shape** | Corner radius (or the theme's), shadow strength |
 | **Look** | |
-| Background | None (transparent), the layout theme's, a color, or a picture (fill, fit, stretch or tile) |
+| Background | None (transparent), the layout theme's, a color, a picture, or an OBS source or scene drawn live (a media or browser source for an animated background; silent), fitted as fill, fit, stretch or tile |
 | Intro animation, standings, byes | Shown by default |
 | Largest picture size | 2048, 4096 (default) or 8192px: less video memory, or sharper close-ups |
 | **Focus caption** | |
